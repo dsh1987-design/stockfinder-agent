@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Overview & Macro{% endblock %}
+{% block page_heading %}Executive Overview &amp; Top-Down Macro{% endblock %}
+{% block page_sub %}Global Indices (5 pts) → Indian Indices (10 pts) → Sectoral RS (15 pts) → Stock Picks{% endblock %}
+
+{% block content %}
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="lbl">Global Indices</div>
+    <div class="val">{{ "%.1f"|format(macro.global_points) }} <span class="muted" style="font-size:14px">/ 5</span></div>
+    <div class="sub">{{ macro.global_rows|length }} cues tracked</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Indian Indices</div>
+    <div class="val">{{ "%.1f"|format(macro.india_points) }} <span class="muted" style="font-size:14px">/ 10</span></div>
+    <div class="sub">MTF 1M / 1W / 1D weighted</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Breakout Picks</div>
+    <div class="val" style="color:#60a5fa">{{ counts.st_bo + counts.lt_bo }}</div>
+    <div class="sub">ST {{ counts.st_bo }} · LT {{ counts.lt_bo }}</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Value Buy Picks</div>
+    <div class="val" style="color:#4ade80">{{ counts.st_vb + counts.lt_vb }}</div>
+    <div class="sub">ST {{ counts.st_vb }} · LT {{ counts.lt_vb }}</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Cup Breakouts (≥1Y)</div>
+    <div class="val" style="color:#d8b4fe">{{ counts.cup }}</div>
+    <div class="sub">Sorted longest base first</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Cash / F&amp;O Split</div>
+    <div class="val" style="font-size:17px">🔵 {{ counts.fno_count }} · 🟠 {{ counts.cash_count }}</div>
+    <div class="sub">⚠️ {{ counts.ban_count }} in F&amp;O Ban</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-head">
+      <h2>Sector Relative Strength vs NIFTY 50</h2>
+      <span class="muted">1M RS% &amp; Sector Points (/15)</span>
+    </div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="sectorBarChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Indian Indices (MTF Comparison)</h2>
+      <span class="muted">Monthly · Weekly · Daily</span>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Index</th><th class="num">Close</th><th>MTF (1M/1W/1D)</th><th>RSI (M/W/D)</th><th class="num">Health</th></tr></thead>
+        <tbody>
+          {% for idx in macro.india_rows %}
+          <tr>
+            <td><strong>{{ idx.name }}</strong></td>
+            <td class="num">{{ "{:,.2f}".format(idx.close) }}</td>
+            <td class="mono">{{ idx.mtf_summary }}</td>
+            <td class="mono">{{ idx.rsi_mtf }}</td>
+            <td class="num"><strong class="{{ 'pos' if idx.health >= 0.65 else ('warn' if idx.health >= 0.4 else 'neg') }}">{{ (idx.health * 100)|round(0)|int }}%</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-head">
+      <h2>Sector Heatmap</h2>
+      <span class="muted">12 NSE Sector Indices</span>
+    </div>
+    <div class="card-body">
+      <div class="sector-grid">
+        {% for s in macro.sector_rows %}
+        <div class="sec-tile {{ 'pos' if s.rs_1m_pct >= 0 else 'neg' }}">
+          <div class="sec-name">{{ s.sector }}</div>
+          <div class="sec-rs {{ 'pos' if s.rs_1m_pct >= 0 else 'neg' }}">{{ "%+.2f"|format(s.rs_1m_pct) }}% RS</div>
+          <div class="tiny">{{ "%.1f"|format(s.points) }} / 15 pts</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Global Cues &amp; Macro Headwinds</h2>
+      <span class="muted">Max 5 pts</span>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Index / Macro</th><th>Region</th><th class="num">1W %</th><th>vs 20 EMA</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for g in macro.global_rows %}
+          <tr>
+            <td><strong>{{ g.name }}</strong></td>
+            <td class="muted">{{ g.region }}</td>
+            <td class="num {{ 'pos' if g.pct_1w >= 0 else 'neg' }}">{{ "%+.2f"|format(g.pct_1w) }}%</td>
+            <td>{{ 'Above' if g.above_ema20 else 'Below' }}</td>
+            <td>{{ '🟢 Favorable' if g.favorable else '🔴 Headwind' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="grid-3">
+  <div class="card">
+    <div class="card-head"><h2>Top ST Breakouts</h2><a class="btn" href="/breakouts">View All</a></div>
+    <div class="tbl-wrap">
+      <table><tbody>
+        {% for r in top_st_bo %}
+        <tr>
+          <td><span class="badge {{ r.badge.code }}">{{ r.badge.dot }}</span></td>
+          <td class="sym"><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a><div class="tiny">{{ r.sector }}</div></td>
+          <td class="num">₹{{ "{:,.0f}".format(r.mtf['1D'].close) }}</td>
+          <td class="num"><strong class="score-num hi">{{ "%.1f"|format(r.score.total_score) }}</strong> <span class="tier">{{ r.score.tier }}</span></td>
+        </tr>
+        {% else %}<tr><td class="empty">No ST breakouts</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Top Value Buys</h2><a class="btn" href="/value-buy">View All</a></div>
+    <div class="tbl-wrap">
+      <table><tbody>
+        {% for r in top_vb %}
+        <tr>
+          <td><span class="badge {{ r.badge.code }}">{{ r.badge.dot }}</span></td>
+          <td class="sym"><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a><div class="tiny">{{ r.sector }}</div></td>
+          <td class="mono tiny">{{ r.mtf.rsi_mtf }}</td>
+          <td class="num"><strong class="score-num hi">{{ "%.1f"|format(r.score.total_score) }}</strong> <span class="tier">{{ r.score.tier }}</span></td>
+        </tr>
+        {% else %}<tr><td class="empty">No Value Buys</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Longest Cup Breakouts</h2><a class="btn" href="/cup-breakouts">View All</a></div>
+    <div class="tbl-wrap">
+      <table><tbody>
+        {% for r in top_cup %}
+        <tr>
+          <td><span class="badge {{ r.badge.code }}">{{ r.badge.dot }}</span></td>
+          <td class="sym"><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a><div class="tiny">{{ r.sector }}</div></td>
+          <td><span class="yr-pill">{{ r.cup.breakout_label }}</span></td>
+          <td class="num"><strong class="score-num hi">{{ "%.1f"|format(r.score.total_score) }}</strong></td>
+        </tr>
+        {% else %}<tr><td class="empty">No ≥1Y Cup Breakouts</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const sectors = {{ macro.sector_rows | tojson }};
+  new Chart(document.getElementById('sectorBarChart'), {
+    type: 'bar',
+    data: {
+      labels: sectors.map(s => s.sector),
+      datasets: [{
+        label: '1M RS vs NIFTY 50 (%)',
+        data: sectors.map(s => s.rs_1m_pct),
+        backgroundColor: sectors.map(s => s.rs_1m_pct >= 0 ? 'rgba(34,197,94,0.72)' : 'rgba(239,68,68,0.68)'),
+        borderRadius: 6
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+        y: { ticks: { color: '#94a3b8', callback: v => v + '%' }, grid: { color: '#1e2d4f' } }
+      }
+    }
+  });
+</script>
+{% endblock %}

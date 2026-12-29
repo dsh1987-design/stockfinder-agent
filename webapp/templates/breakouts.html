@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Breakout Scanner{% endblock %}
+{% block page_heading %}Breakout Scanner (ST &amp; LT){% endblock %}
+{% block page_sub %}Balanced Breakout across Monthly (1M), Weekly (1W), and Daily (1D) · Hybrid Structure + ATR SL/Targets{% endblock %}
+
+{% block content %}
+<div id="boRoot">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="tabStBo">Short-Term Breakout (1–4 wks) · {{ counts.st_bo }}</button>
+    <button class="tab-btn" data-tab="tabLtBo">Long-Term Breakout (3–18+ mo) · {{ counts.lt_bo }}</button>
+    <a class="btn" style="margin-left:auto" href="/api/export/short_term_breakout.csv">↓ Export ST CSV</a>
+    <a class="btn" href="/api/export/long_term_breakout.csv">↓ Export LT CSV</a>
+  </div>
+
+  <div class="filters">
+    <input data-role="search" type="search" placeholder="Search symbol, sector, tag..." />
+    <select data-role="sector">
+      <option value="all">All Sectors</option>
+      {% for s in macro.sector_rows %}<option value="{{ s.sector }}">{{ s.sector }}</option>{% endfor %}
+    </select>
+    <button class="fbtn active" data-filter-badge="all">All</button>
+    <button class="fbtn" data-filter-badge="fno">🔵 F&amp;O</button>
+    <button class="fbtn" data-filter-badge="cash">🟠 Cash</button>
+    <button class="fbtn" data-filter-badge="fno_ban">⚠️ F&amp;O Ban</button>
+  </div>
+
+  {% for tab_id, rows, title in [
+    ('tabStBo', sections.short_term_breakout, 'Short-Term Breakout (1–4 weeks)'),
+    ('tabLtBo', sections.long_term_breakout, 'Long-Term Breakout (3–18+ months)')
+  ] %}
+  <div class="tab-pane card" id="{{ tab_id }}" style="{{ 'display:none' if tab_id == 'tabLtBo' else '' }}">
+    <div class="card-head">
+      <h2>{{ title }}</h2>
+      <span class="muted">Click any column header to sort · Click a symbol for full interactive chart</span>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Badge</th>
+            <th class="sortable" data-sort="text">Symbol</th>
+            <th class="sortable" data-sort="text">Sector</th>
+            <th class="sortable num" data-sort="num">Price</th>
+            <th>MTF (1M/1W/1D)</th>
+            <th>RSI (M/W/D)</th>
+            <th class="sortable num" data-sort="num">ADX</th>
+            <th class="sortable num" data-sort="num">Vol</th>
+            <th>10Y Seasonality</th>
+            <th class="sortable num" data-sort="num">Score</th>
+            <th class="num">SL (Risk%)</th>
+            <th>T1 / T2 / T3</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          {% set d = r.mtf['1D'] %}
+          {% set sc = r.score.total_score %}
+          <tr data-badge="{{ r.badge.code }}" data-sector="{{ r.sector }}">
+            <td><span class="badge {{ r.badge.code }}">{{ r.badge.display }}</span></td>
+            <td class="sym"><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a><div class="tiny">{{ ', '.join(r.tags[:2]) }}</div></td>
+            <td>{{ r.sector }}</td>
+            <td class="num" data-val="{{ d.close }}">₹{{ "{:,.2f}".format(d.close) }}</td>
+            <td class="nowrap">
+              {% for tf in ['1M','1W','1D'] %}{% set tr = r.mtf[tf].trend %}
+              <span class="pill {{ 'bull' if tr == 'BULL' else ('bear' if tr == 'BEAR' else 'neut') }}">{{ tf }}:{{ tr[0] }}</span>
+              {% endfor %}
+            </td>
+            <td class="mono">{{ r.mtf.rsi_mtf }}</td>
+            <td class="num" data-val="{{ d.adx or 0 }}">{{ d.adx or '-' }}</td>
+            <td class="num" data-val="{{ d.vol_ratio or 0 }}">{{ d.vol_ratio or '-' }}x</td>
+            <td class="tiny" style="max-width:190px;color:#cbd5e1">{{ r.seasonality.summary }}</td>
+            <td class="num" data-val="{{ sc }}">
+              <div class="score-bar-wrap">
+                <div class="score-top">
+                  <span class="score-num {{ 'hi' if sc >= 80 else ('mid' if sc >= 68 else 'lo') }}">{{ "%.1f"|format(sc) }}</span>
+                  <span class="tier">{{ r.score.tier }}</span>
+                </div>
+                <div class="mini-bar"><div style="width:{{ sc }}%"></div></div>
+              </div>
+            </td>
+            <td class="num sl">₹{{ "{:,.2f}".format(r.trade.sl) }}<div class="tiny">-{{ "%.1f"|format(r.trade.risk_pct) }}%</div></td>
+            <td class="tgt nowrap">₹{{ "{:,.0f}".format(r.trade.t1) }} / ₹{{ "{:,.0f}".format(r.trade.t2) }} / ₹{{ "{:,.0f}".format(r.trade.t3) }}<div class="tiny">Trail: {{ r.trade.trail }}</div></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="12" class="empty">No qualified breakout stocks found in this scan run.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>SF.initTabs('boRoot'); SF.initTableTools('boRoot');</script>
+{% endblock %}

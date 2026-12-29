@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Charts & Insights{% endblock %}
+{% block page_heading %}Cross-Strategy Charts &amp; Insights{% endblock %}
+{% block page_sub %}Compare scores, 10Y seasonality edges, MTF alignment, tiers, and Cash / F&amp;O distribution{% endblock %}
+
+{% block content %}
+<div class="grid-2">
+  <div class="card">
+    <div class="card-head"><h2>Strategy Pick Count &amp; Avg Score</h2><span class="muted">All 5 scanners</span></div>
+    <div class="card-body"><div class="chart-box"><canvas id="strategyChart"></canvas></div></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>10Y Seasonality Edge ({{ meta.target_month_name }})</h2><span class="muted">Win Rate % vs Median Return %</span></div>
+    <div class="card-body"><div class="chart-box"><canvas id="seasScatterChart"></canvas></div></div>
+  </div>
+</div>
+
+<div class="grid-3">
+  <div class="card">
+    <div class="card-head"><h2>Cash / F&amp;O / Ban Mix</h2></div>
+    <div class="card-body"><div class="chart-box sm"><canvas id="badgeDonut"></canvas></div></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Conviction Tier Breakdown</h2></div>
+    <div class="card-body"><div class="chart-box sm"><canvas id="tierChart"></canvas></div></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>MTF (1M/1W/1D) Alignment</h2></div>
+    <div class="card-body"><div class="chart-box sm"><canvas id="alignChart"></canvas></div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Sector Relative Strength &amp; Score Contribution</h2><span class="muted">1M RS% vs NIFTY 50</span></div>
+  <div class="card-body"><div class="chart-box tall"><canvas id="sectorInsChart"></canvas></div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  fetch('/api/insights').then(r => r.json()).then(data => {
+    const st = data.strategy_stats;
+    new Chart(document.getElementById('strategyChart'), {
+      type: 'bar',
+      data: {
+        labels: st.map(x => x.label),
+        datasets: [
+          { label: 'Pick Count', data: st.map(x => x.count), backgroundColor: 'rgba(59,130,246,0.75)', borderRadius: 5, yAxisID: 'y' },
+          { label: 'Avg Score (/100)', data: st.map(x => x.avg_score), type: 'line', borderColor: '#22c55e', backgroundColor: '#22c55e', tension: 0.3, yAxisID: 'y1' }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: '#cbd5e1' } } },
+        scales: {
+          x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+          y: { position: 'left', ticks: { color: '#93c5fd' }, grid: { color: '#1e2d4f' } },
+          y1: { position: 'right', min: 0, max: 100, ticks: { color: '#4ade80' }, grid: { display: false } }
+        }
+      }
+    });
+
+    new Chart(document.getElementById('seasScatterChart'), {
+      type: 'scatter',
+      data: {
+        datasets: [{
+          label: 'Stocks',
+          data: data.seasonality_points.map(p => ({ x: p.win_rate, y: p.median_return, label: `${p.symbol} (${p.sector}) · Score ${p.score}` })),
+          backgroundColor: data.seasonality_points.map(p => p.win_rate >= 70 ? 'rgba(34,197,94,0.85)' : (p.win_rate >= 55 ? 'rgba(59,130,246,0.8)' : 'rgba(245,158,11,0.8)')),
+          pointRadius: 6
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.raw.label} · ${c.raw.x}% win, ${c.raw.y}% med` } } },
+        scales: {
+          x: { title: { display: true, text: '10Y Win Rate (%)', color: '#94a3b8' }, min: 0, max: 100, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } },
+          y: { title: { display: true, text: 'Median Return (%)', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } }
+        }
+      }
+    });
+
+    new Chart(document.getElementById('badgeDonut'), {
+      type: 'doughnut',
+      data: {
+        labels: ['🔵 F&O', '🟠 Cash', '⚠️ F&O Ban'],
+        datasets: [{
+          data: [data.counts.fno_count, data.counts.cash_count, data.counts.ban_count],
+          backgroundColor: ['#3b82f6', '#f97316', '#f59e0b'],
+          borderWidth: 0
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1' } } } }
+    });
+
+    const tiers = Object.keys(data.tier_counts);
+    new Chart(document.getElementById('tierChart'), {
+      type: 'bar',
+      data: {
+        labels: tiers,
+        datasets: [{
+          data: tiers.map(k => data.tier_counts[k]),
+          backgroundColor: ['#22c55e', '#3b82f6', '#f59e0b', '#64748b'],
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { x: { ticks: { color: '#cbd5e1' }, grid: { display: false } }, y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } } }
+      }
+    });
+
+    const als = Object.keys(data.mtf_align_counts);
+    new Chart(document.getElementById('alignChart'), {
+      type: 'bar',
+      data: {
+        labels: als,
+        datasets: [{
+          data: als.map(k => data.mtf_align_counts[k]),
+          backgroundColor: ['#22c55e', '#38bdf8', '#f59e0b', '#ef4444'],
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } }, y: { ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } } }
+      }
+    });
+
+    const secs = data.sectors;
+    new Chart(document.getElementById('sectorInsChart'), {
+      type: 'bar',
+      data: {
+        labels: secs.map(s => s.sector),
+        datasets: [
+          { label: '1M RS vs NIFTY (%)', data: secs.map(s => s.rs_1m_pct), backgroundColor: secs.map(s => s.rs_1m_pct >= 0 ? 'rgba(34,197,94,0.72)' : 'rgba(239,68,68,0.68)'), borderRadius: 5, yAxisID: 'y' },
+          { label: 'Sector Score (/15)', data: secs.map(s => s.points), type: 'line', borderColor: '#a855f7', backgroundColor: '#a855f7', tension: 0.3, yAxisID: 'y1' }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: '#cbd5e1' } } },
+        scales: {
+          x: { ticks: { color: '#cbd5e1' }, grid: { display: false } },
+          y: { position: 'left', ticks: { color: '#94a3b8', callback: v => v + '%' }, grid: { color: '#1e2d4f' } },
+          y1: { position: 'right', min: 0, max: 15, ticks: { color: '#d8b4fe' }, grid: { display: false } }
+        }
+      }
+    });
+  });
+</script>
+{% endblock %}

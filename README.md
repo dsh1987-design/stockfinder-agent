@@ -75,7 +75,24 @@ python3 scripts/run_scan.py --universe nifty500 --max-stocks 60 --month 1 --html
 python3 scripts/run_scan.py --symbols RELIANCE,TCS,HDFCBANK,ICICIBANK,INFY,LT --html
 ```
 
-### 3. Run Smoke Tests
+### 3. Launch the Multi-Page Web Dashboard
+
+```bash
+uvicorn webapp.app:app --host 0.0.0.0 --port 8080 --reload
+```
+
+Open `http://localhost:8080` for all 7 pages:
+- `/` — Executive Overview & Top-Down Macro (Sector RS chart, heatmap, global cues, Indian MTF indices)
+- `/breakouts` — Short-Term & Long-Term Breakout scanners (sortable tables, filters, CSV export)
+- `/value-buy` — Short-Term & Long-Term Value Buy scanners (MTF RSI 60/40, optional fundamentals, CSV export)
+- `/cup-breakouts` — Multi-Year Cup Breakout scanner (`≥ 1 year`, breakout years bar chart, depth vs score scatter)
+- `/insights` — Strategy comparison, 10Y seasonality scatter, Cash/F&O/Ban donut, MTF alignment & tier charts
+- `/stock/<SYMBOL>` — Interactive Candlestick + EMA 20/50/200 + Bollinger Bands + Entry/SL/T1–T3 + Volume + RSI(14) chart, MTF comparison table, and 10Y seasonality bar chart
+- `/chartink` — One-click copyable Chartink pre-filter clauses & active `scanner_config.json` rubric
+
+The repository includes a production [`Dockerfile`](Dockerfile) ready for Google Cloud Run deployment.
+
+### 4. Run Smoke Tests
 
 ```bash
 python3 -m unittest discover -s tests -v

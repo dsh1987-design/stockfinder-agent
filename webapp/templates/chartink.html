@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Chartink & Rubric{% endblock %}
+{% block page_heading %}Chartink Pre-Filters &amp; Scoring Rubric{% endblock %}
+{% block page_sub %}One-click copy scanner clauses + active rules from config/scanner_config.json{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-head">
+    <h2>100-Point Technical-Heavy Scoring Weights</h2>
+    <span class="muted">Single source of truth: <code>config/scanner_config.json</code></span>
+  </div>
+  <div class="card-body">
+    <div class="kpi-grid" style="margin-bottom:0">
+      {% for k, v in scanner_config.scoring_weights.items() %}
+      <div class="kpi">
+        <div class="lbl">{{ k.replace('_', ' ') }}</div>
+        <div class="val">{{ v }} <span class="muted" style="font-size:13px">pts</span></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{% for sec in chartink_sections %}
+<div class="card">
+  <div class="card-head">
+    <h2>{{ sec.title }}</h2>
+    {% if sec.clause %}
+    <button class="btn" onclick="SF.copyClause(this, 'clause-{{ loop.index }}')">Copy Chartink Clauses</button>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    {% if sec.clause %}
+    <pre class="clause" id="clause-{{ loop.index }}">{{ sec.clause }}</pre>
+    {% else %}
+    <div class="muted" style="font-size:13px;line-height:1.55">{{ sec.notes }}</div>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

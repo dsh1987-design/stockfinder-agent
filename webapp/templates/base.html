@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{% block title %}stockfinder-agent{% endblock %} — NSE Equity Scanner</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/">
+      <div class="brand-mark">SF</div>
+      <div>
+        <div class="brand-name">stockfinder-agent</div>
+        <div class="brand-sub">NSE · NIFTY 500</div>
+      </div>
+    </a>
+    <nav class="nav">
+      <a href="/" class="{{ 'active' if active_page == 'overview' else '' }}">
+        <span>Overview &amp; Macro</span>
+      </a>
+      <a href="/breakouts" class="{{ 'active' if active_page == 'breakouts' else '' }}">
+        <span>Breakouts</span><span class="nav-cnt">{{ counts.st_bo + counts.lt_bo }}</span>
+      </a>
+      <a href="/value-buy" class="{{ 'active' if active_page == 'value_buy' else '' }}">
+        <span>Value Buy</span><span class="nav-cnt">{{ counts.st_vb + counts.lt_vb }}</span>
+      </a>
+      <a href="/cup-breakouts" class="{{ 'active' if active_page == 'cup_breakouts' else '' }}">
+        <span>Cup Breakout ≥1Y</span><span class="nav-cnt">{{ counts.cup }}</span>
+      </a>
+      <a href="/insights" class="{{ 'active' if active_page == 'insights' else '' }}">
+        <span>Charts &amp; Insights</span>
+      </a>
+      <a href="/chartink" class="{{ 'active' if active_page == 'chartink' else '' }}">
+        <span>Chartink &amp; Rubric</span>
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <div><strong>Scan Date:</strong> {{ meta.scan_date }}</div>
+      <div><strong>Month:</strong> {{ meta.target_month_name }} (10Y)</div>
+      <div><strong>Scanned:</strong> {{ meta.stocks_scanned }} stocks</div>
+      <div class="mode-pill {{ 'live' if meta.mode == 'live_yfinance' else 'demo' }}">
+        {{ 'LIVE YFINANCE' if meta.mode == 'live_yfinance' else 'DEMO SYNTHETIC' }}
+      </div>
+      <div style="margin-top:8px;">Badges: 🔵 F&amp;O · 🟠 Cash · ⚠️ Ban</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1>{% block page_heading %}stockfinder-agent{% endblock %}</h1>
+        <div class="topbar-sub">{% block page_sub %}Top-Down Macro · Multi-Timeframe (1M/1W/1D) · 10Y Seasonality · 100-Pt Conviction{% endblock %}</div>
+      </div>
+      <div class="topbar-actions">
+        {% set reg = macro.regime | default('BULLISH') %}
+        {% set reg_cls = 'bull' if reg == 'BULLISH' else ('caut' if reg == 'CAUTION' else 'bear') %}
+        <span class="regime-pill {{ reg_cls }}">
+          {{ '🟢' if reg == 'BULLISH' else ('⚠️' if reg == 'CAUTION' else '🔴') }}
+          {{ reg }} REGIME (Penalty −{{ macro.penalty_points | default(0) }})
+        </span>
+        <button class="btn btn-primary" onclick="SF.openScanModal()">↻ Run Scan</button>
+      </div>
+    </header>
+
+    <main class="content">
+      {% if meta.mode == 'demo_synthetic' %}
+      <div class="banner-warn">
+        <strong>Demo Mode Active:</strong> Showing deterministic 10-year synthetic OHLCV data so every chart, Cup Breakout, and MTF table can be previewed immediately. Click <strong>↻ Run Scan</strong> and select <em>Live (Yahoo Finance)</em> when online with <code>yfinance</code> installed.
+      </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="disclaimer">
+      Research &amp; screening dashboard only — not SEBI-registered investment advice. Verify live quotes, news, corporate actions, and NSE MWPL F&amp;O ban list before trading.
+    </footer>
+  </div>
+</div>
+
+<!-- Run Scan Modal -->
+<div class="modal-backdrop" id="scanModal" onclick="if(event.target===this) SF.closeScanModal()">
+  <div class="modal">
+    <h3>Run Stock Scan</h3>
+    <div class="err-box" id="scanError"></div>
+    <form onsubmit="SF.submitScan(event)">
+      <div class="field">
+        <label>Data Mode</label>
+        <select id="scanMode">
+          <option value="demo">Demo Synthetic (instant offline preview)</option>
+          <option value="live">Live Yahoo Finance + NSE F&amp;O/Ban feeds</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>10Y Seasonality Target Month</label>
+        <select id="scanMonth">
+          {% for m_num, m_name in months %}
+          <option value="{{ m_num }}" {{ 'selected' if m_num == meta.target_month else '' }}>{{ m_name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Custom Symbols (optional, comma-separated e.g. RELIANCE,TCS,INFY)</label>
+        <input id="scanSymbols" type="text" placeholder="Leave blank for NIFTY 500 universe" />
+      </div>
+      <div class="field">
+        <label>Max Stocks to Scan</label>
+        <input id="scanMax" type="number" min="5" max="500" value="40" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="SF.closeScanModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="scanSubmitBtn">Run Scan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

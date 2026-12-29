@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}{{ symbol }} — Deep Dive{% endblock %}
+{% block page_heading %}{{ symbol }} <span class="badge {{ primary.badge.code }}" style="vertical-align:middle">{{ primary.badge.display }}</span>{% endblock %}
+{% block page_sub %}{{ primary.sector }} · Active in: {% for e in entries %}{{ e.section_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endblock %}
+
+{% block content %}
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="lbl">Close Price</div>
+    <div class="val">₹{{ "{:,.2f}".format(primary.mtf['1D'].close) }}</div>
+    <div class="sub {{ 'pos' if primary.mtf['1D'].pct_change >= 0 else 'neg' }}">{{ "%+.2f"|format(primary.mtf['1D'].pct_change) }}% (1D)</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Conviction Score</div>
+    <div class="val pos">{{ "%.1f"|format(primary.score.total_score) }} <span class="tier">{{ primary.score.tier }}</span></div>
+    <div class="sub">{{ primary.score.action }}</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Entry / Stop-Loss</div>
+    <div class="val" style="font-size:17px">₹{{ "{:,.0f}".format(primary.trade.entry) }} / <span class="neg">₹{{ "{:,.0f}".format(primary.trade.sl) }}</span></div>
+    <div class="sub">Risk: {{ "%.1f"|format(primary.trade.risk_pct) }}% · Trail: {{ primary.trade.trail }}</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">Targets (T1 / T2 / T3)</div>
+    <div class="val pos" style="font-size:15px">₹{{ "{:,.0f}".format(primary.trade.t1) }} / ₹{{ "{:,.0f}".format(primary.trade.t2) }} / ₹{{ "{:,.0f}".format(primary.trade.t3) }}</div>
+    <div class="sub">R:R {{ primary.trade.rr_label }}</div>
+  </div>
+  {% if cup_entry %}
+  <div class="kpi">
+    <div class="lbl">Cup Breakout Base</div>
+    <div class="val"><span class="yr-pill">{{ cup_entry.cup.breakout_label }}</span></div>
+    <div class="sub">Depth −{{ "%.0f"|format(cup_entry.cup.cup_depth_pct) }}% · Move ₹{{ "{:,.0f}".format(cup_entry.cup.measured_move_target) }}</div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Interactive Price, EMA 20/50/200, Bollinger Bands, Volume &amp; RSI(14)</h2>
+      <div class="muted">Hover candles for OHLCV · Dashed lines show Entry / SL / T1 / T2 {% if cup_entry %}· Purple line = Cup Rim{% endif %}</div>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="fbtn active" data-tf="1D" onclick="loadChart('1D', this)">1D</button>
+      <button class="fbtn" data-tf="1W" onclick="loadChart('1W', this)">1W</button>
+      <button class="fbtn" data-tf="1M" onclick="loadChart('1M', this)">1M</button>
+    </div>
+  </div>
+  <div class="card-body" style="position:relative">
+    <div id="tvTooltip" class="tv-tooltip"></div>
+    <canvas id="priceCanvas" class="tv-canvas"></canvas>
+    <div style="height:8px"></div>
+    <canvas id="rsiCanvas" class="tv-canvas"></canvas>
+    <div class="tiny" style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap">
+      <span><b style="color:#fbbf24">──</b> EMA 20</span>
+      <span><b style="color:#38bdf8">──</b> EMA 50</span>
+      <span><b style="color:#c084fc">──</b> EMA 200</span>
+      <span><b style="color:#60a5fa">░</b> Bollinger Bands (20,2)</span>
+      <span><b style="color:#4ade80">- -</b> T1/T2</span>
+      <span><b style="color:#f87171">- -</b> SL</span>
+    </div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-head"><h2>Multi-Timeframe Comparison (1M vs 1W vs 1D)</h2><span class="muted">{{ primary.mtf.alignment }}</span></div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Indicator</th><th class="num">Monthly (1M)</th><th class="num">Weekly (1W)</th><th class="num">Daily (1D)</th></tr></thead>
+        <tbody>
+          {% set m, w, d = primary.mtf['1M'], primary.mtf['1W'], primary.mtf['1D'] %}
+          <tr><td>Trend</td><td class="num"><span class="pill {{ 'bull' if m.trend=='BULL' else ('bear' if m.trend=='BEAR' else 'neut') }}">{{ m.trend }}</span></td><td class="num"><span class="pill {{ 'bull' if w.trend=='BULL' else ('bear' if w.trend=='BEAR' else 'neut') }}">{{ w.trend }}</span></td><td class="num"><span class="pill {{ 'bull' if d.trend=='BULL' else ('bear' if d.trend=='BEAR' else 'neut') }}">{{ d.trend }}</span></td></tr>
+          <tr><td>RSI (14)</td><td class="num mono">{{ m.rsi or '-' }}</td><td class="num mono">{{ w.rsi or '-' }}</td><td class="num mono">{{ d.rsi or '-' }} {{ '↗' if d.rsi_rising else '' }}</td></tr>
+          <tr><td>20 EMA</td><td class="num mono">₹{{ m.ema20 or '-' }} ({{ '↑' if m.above_ema20 else '↓' }})</td><td class="num mono">₹{{ w.ema20 or '-' }} ({{ '↑' if w.above_ema20 else '↓' }})</td><td class="num mono">₹{{ d.ema20 or '-' }} ({{ '↑' if d.above_ema20 else '↓' }})</td></tr>
+          <tr><td>50 EMA</td><td class="num mono">₹{{ m.ema50 or '-' }}</td><td class="num mono">₹{{ w.ema50 or '-' }}</td><td class="num mono">₹{{ d.ema50 or '-' }}</td></tr>
+          <tr><td>200 EMA</td><td class="num mono">₹{{ m.ema200 or '-' }}</td><td class="num mono">₹{{ w.ema200 or '-' }}</td><td class="num mono">₹{{ d.ema200 or '-' }}</td></tr>
+          <tr><td>Bollinger %B / Squeeze</td><td class="num mono">{{ m.bb_pct_b or '-' }} {{ '· SQZ' if m.bb_squeeze else '' }}</td><td class="num mono">{{ w.bb_pct_b or '-' }} {{ '· SQZ' if w.bb_squeeze else '' }}</td><td class="num mono">{{ d.bb_pct_b or '-' }} {{ '· SQZ' if d.bb_squeeze else '' }}</td></tr>
+          <tr><td>ADX (14)</td><td class="num mono">{{ m.adx or '-' }}</td><td class="num mono">{{ w.adx or '-' }}</td><td class="num mono">{{ d.adx or '-' }} {{ '↗' if d.adx_rising else '' }}</td></tr>
+          <tr><td>Volume Ratio</td><td class="num mono">{{ m.vol_ratio or '-' }}x</td><td class="num mono">{{ w.vol_ratio or '-' }}x</td><td class="num mono">{{ d.vol_ratio or '-' }}x</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>100-Point Conviction Breakdown</h2><span class="muted">Technical-heavy rubric</span></div>
+    <div class="card-body"><div class="chart-box sm"><canvas id="scoreBreakdownChart"></canvas></div>
+      <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px">
+        {% for t in primary.tags %}<span class="pill tag">{{ t }}</span>{% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>10-Year Same-Month Seasonality — {{ primary.seasonality.month_name }}</h2>
+    <span class="muted">{{ primary.seasonality.summary }}</span>
+  </div>
+  <div class="card-body"><div class="chart-box sm"><canvas id="seasBarChart"></canvas></div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const SYMBOL = {{ symbol | tojson }};
+  let lastPayload = null;
+  function loadChart(tf, btn) {
+    if (btn) {
+      document.querySelectorAll('[data-tf]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    fetch(`/api/stock/${encodeURIComponent(SYMBOL)}/chart?tf=${tf}`)
+      .then(r => r.json())
+      .then(data => { lastPayload = data; SF.renderStockCanvas(data); });
+  }
+  loadChart('1D');
+  window.addEventListener('resize', () => { if (lastPayload) SF.renderStockCanvas(lastPayload); });
+
+  const comps = {{ primary.score.components | tojson }};
+  new Chart(document.getElementById('scoreBreakdownChart'), {
+    type: 'bar',
+    data: {
+      labels: ['Global (/5)', 'India (/10)', 'Sector (/15)', '10Y Seas (/10)', 'News (/10)', 'Setup (/50)'],
+      datasets: [{
+        data: [comps.global, comps.india, comps.sector, comps.seasonality_10y, comps.news, comps.setup],
+        backgroundColor: ['#60a5fa', '#38bdf8', '#a855f7', '#fbbf24', '#34d399', '#22c55e'],
+        borderRadius: 6
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { min: 0, max: 50, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } },
+        y: { ticks: { color: '#e2e8f0' }, grid: { display: false } }
+      }
+    }
+  });
+
+  const yrData = {{ primary.seasonality.yearly_returns | tojson }};
+  new Chart(document.getElementById('seasBarChart'), {
+    type: 'bar',
+    data: {
+      labels: yrData.map(y => y.year),
+      datasets: [{
+        label: '{{ primary.seasonality.month_name }} Return (%)',
+        data: yrData.map(y => y.return_pct),
+        backgroundColor: yrData.map(y => y.return_pct >= 0 ? 'rgba(34,197,94,0.78)' : 'rgba(239,68,68,0.75)'),
+        borderRadius: 5
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#cbd5e1' }, grid: { display: false } },
+        y: { ticks: { color: '#94a3b8', callback: v => v + '%' }, grid: { color: '#1e2d4f' } }
+      }
+    }
+  });
+</script>
+{% endblock %}
