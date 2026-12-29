@@ -107,7 +107,28 @@ Segment: Nifty 500  (passes ALL)
 
 ---
 
-## 5. Cash / F&O Cross-Check
+## 5. Multi-Year Cup Breakout (≥ 1 Year)
+
+Pre-filter stocks breaking above their 52-week / multi-year highs (run Python
+[`scripts/indicators.py`](../scripts/indicators.py) afterwards to compute the exact
+**Breakout Years** — e.g., `2 yrs`, `5 yrs` — and reject anything `< 1.0` year):
+
+```text
+Segment: Nifty 500  (passes ALL)
+- Latest Close > 50
+- Latest Close >= 1 day ago Max (250, High)
+- Monthly Close > Monthly EMA (close, 20)
+- Weekly Close > Weekly EMA (close, 20)
+- Monthly RSI (14) >= 55
+- Latest Volume > Latest SMA (volume, 20) * 1.25
+```
+
+*(For 3-year / 5-year Chartink pre-screening, substitute `Max (750, High)` for ~3 years
+or `Max (1250, High)` for ~5 years.)*
+
+---
+
+## 6. Cash / F&O Cross-Check
 
 Chartink does not always mark active MWPL **F&O Ban** status in real time. Always let
 [`scripts/universe.py`](../scripts/universe.py) (or manual NSE MWPL check) apply the

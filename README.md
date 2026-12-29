@@ -9,11 +9,12 @@ Powered by Antigravity skills (`.agents/skills/`), Chartink query clauses, a cen
 ## Features
 
 - **Top-Down Analysis**: Global Indices → Indian Indices → Sectoral Performance → Stock Setup (with Caution scoring reduction in bearish regimes).
-- **4 Categorized Sections**:
+- **5 Categorized Sections**:
   1. Short-Term Breakout (1–4 weeks)
   2. Long-Term Breakout (3–18+ months)
   3. Short-Term Value Buy (1–4 weeks)
   4. Long-Term Value Buy (3–18+ months)
+  5. **Cup Breakout (≥ 1 year)** — shows exact breakout years (e.g., `5 yrs`), cup depth, and measured move
 - **Cash / F&O Color Badges**: `🔵 F&O` | `🟠 Cash` | `⚠️ F&O Ban`
 - **Multi-Timeframe Technicals (`1M`, `1W`, `1D`)**: Every indicator (Price Action, RSI(14), Bollinger Bands(20, 2), 20/50/200 EMA, ADX(14), Volume) is computed and compared across **Monthly, Weekly, and Daily** timeframes.
 - **10-Year Same-Month Seasonality**: Measures win rate, median return, average return, and best/worst returns for the current/target month over the last 10 years.
@@ -32,7 +33,7 @@ Powered by Antigravity skills (`.agents/skills/`), Chartink query clauses, a cen
 | Sector Performance | **15** | Sector index trend, relative strength vs. NIFTY 50, breadth |
 | 10Y Monthly Seasonality | **10** | Last 10 years' same-month win rate, median return, downside containment |
 | News & Catalysts | **10** | Earnings, order wins, management/analyst actions, absence of adverse flags |
-| Stock Setup (Tech / Optional Fund.) | **50** | MTF (`1M`/`1W`/`1D`) Price Action, RSI, BB, 20/50/200 EMA, ADX, Volume (+ optional GARP/Quality bonus for Value Buy) |
+| Stock Setup (Tech / Optional Fund.) | **50** | MTF (`1M`/`1W`/`1D`) Price Action, RSI, BB, 20/50/200 EMA, ADX, Volume (+ optional GARP/Quality bonus for Value Buy; Cup duration/depth for Cup Breakout) |
 | **Total** | **100** | **A+ (80–100) · A (68–79) · B (55–67) · Watchlist (<55)** |
 
 ---
@@ -45,8 +46,9 @@ Powered by Antigravity skills (`.agents/skills/`), Chartink query clauses, a cen
 | [`top-down-macro`](.agents/skills/top-down-macro/SKILL.md) | Global → Indian → Sectoral analysis, regime tagging, macro points (30 pts max) |
 | [`breakout-scanner`](.agents/skills/breakout-scanner/SKILL.md) | ST & LT Balanced Breakout scanner across `1M`/`1W`/`1D` + Chartink + Target/SL |
 | [`value-buy-scanner`](.agents/skills/value-buy-scanner/SKILL.md) | ST & LT Value Buy scanner (RSI 60/40 MTF logic + optional fundamentals) + Target/SL |
+| [`cup-breakout-scanner`](.agents/skills/cup-breakout-scanner/SKILL.md) | Multi-year Cup Breakout scanner (min 1 year; reports exact years since prior high) |
 | [`seasonality-news`](.agents/skills/seasonality-news/SKILL.md) | 10-year same-month seasonality analysis + stock news & catalyst scoring |
-| [`stockfinder-orchestrator`](.agents/skills/stockfinder-orchestrator/SKILL.md) | End-to-end master workflow producing the 4-section Markdown & HTML reports |
+| [`stockfinder-orchestrator`](.agents/skills/stockfinder-orchestrator/SKILL.md) | End-to-end master workflow producing the 5-section Markdown & HTML reports |
 
 ---
 

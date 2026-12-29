@@ -20,6 +20,7 @@ Every full scan follows this sequence:
 4. **Strategy Scanners** (optional Chartink pre-filtering via [`references/chartink_queries.md`](references/chartink_queries.md)):
    - [`breakout-scanner`](.agents/skills/breakout-scanner/SKILL.md): Balanced Breakout preset across `1M`, `1W`, `1D`.
    - [`value-buy-scanner`](.agents/skills/value-buy-scanner/SKILL.md): Multi-timeframe RSI range-shift (Monthly RSI > 60, Weekly/Daily compared, Daily reversing near 40 RSI) + **optional** GARP/Quality fundamentals.
+   - [`cup-breakout-scanner`](.agents/skills/cup-breakout-scanner/SKILL.md): Multi-year Cup / rounding-base breakouts (**minimum 1 year**; displays exact years since previous peak high, e.g., `5 yrs`).
 5. **100-Point Rating Rubric** ([`config/scanner_config.json`](config/scanner_config.json)):
    - Global Indices: **5 pts**
    - Indian Indices: **10 pts**
@@ -30,7 +31,7 @@ Every full scan follows this sequence:
 6. **Trade Levels (Hybrid Structure + ATR)**:
    - SL below swing low / 20 EMA, capped at `1.5×–2.0× ATR(14)`.
    - Targets `T1 / T2 / T3` at `1:1.5`, `1:2.5`, `1:4.0` R:R (or pattern measured move when tighter/clearer).
-   - Trailing SL: **20 EMA** (Short-Term) / **50 EMA** (Long-Term).
+   - Trailing SL: **20 EMA** (Short-Term) / **50 EMA** (Long-Term / Cup Breakout).
 
 ## Cash / F&O Status Badges
 
@@ -50,6 +51,7 @@ Always present final results with:
 3. **Long-Term Breakout** (3–18+ months)
 4. **Short-Term Value Buy** (1–4 weeks)
 5. **Long-Term Value Buy** (3–18+ months)
+6. **Cup Breakout** (≥ 1 year — shows exact breakout duration in years)
 
 ## Interactive Setup & Tuning
 

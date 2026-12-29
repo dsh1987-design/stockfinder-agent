@@ -62,4 +62,5 @@ Follow this runbook whenever the user asks to **"find stocks"**, **"run the stoc
      3. **Long-Term Breakout** (3–18+ months)
      4. **Short-Term Value Buy** (1–4 weeks)
      5. **Long-Term Value Buy** (3–18+ months)
+     6. **Cup Breakout** (≥ 1 year — shows exact breakout years, cup depth & measured move)
    - Include disclaimer that output is for research/screening only (not SEBI-registered advice).

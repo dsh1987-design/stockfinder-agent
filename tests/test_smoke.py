@@ -11,11 +11,12 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from indicators import Bar, analyze_mtf, resample_bars  # noqa: E402
+from indicators import Bar, analyze_mtf, detect_cup_breakout, resample_bars  # noqa: E402
 from run_scan import _generate_synthetic_bars, run_scan  # noqa: E402
 from scoring import (  # noqa: E402
     compute_trade_levels,
     score_breakout_setup,
+    score_cup_breakout_setup,
     score_macro_regime,
     score_total,
     score_value_buy_setup,
@@ -100,6 +101,25 @@ class TestStockFinderSmoke(unittest.TestCase):
         )
         self.assertGreater(vb_with_fund["setup_points"], vb_no_fund["setup_points"])
 
+    def test_cup_breakout_min_1yr_and_years_label(self) -> None:
+        bars_5y = _generate_synthetic_bars("cup_5yr", seed=21, base_price=500.0, years=10, end_date=date(2026, 12, 29))
+        cup_5y = detect_cup_breakout(bars_5y, self.cfg["cup_breakout_criteria"])
+        self.assertTrue(cup_5y["cup_found"], msg=str(cup_5y))
+        self.assertGreaterEqual(cup_5y["years"], 4.8)
+        self.assertLessEqual(cup_5y["years"], 5.2)
+        self.assertIn("5 years", cup_5y["breakout_label"])
+        self.assertEqual(cup_5y["status"], "BREAKOUT")
+
+        mtf_5y = analyze_mtf(bars_5y, self.cfg["indicators"])
+        cup_score = score_cup_breakout_setup(mtf_5y, cup_5y, self.cfg)
+        self.assertTrue(cup_score["qualified"])
+        self.assertGreaterEqual(cup_score["setup_points"], 30.0)
+
+        bars_6m = _generate_synthetic_bars("cup_short_6m", seed=22, base_price=500.0, years=10, end_date=date(2026, 12, 29))
+        cup_6m = detect_cup_breakout(bars_6m, self.cfg["cup_breakout_criteria"])
+        self.assertFalse(cup_6m["cup_found"])
+        self.assertEqual(cup_6m["reason"], "under_min_years")
+
     def test_regime_penalty_and_badges_and_trade_levels(self) -> None:
         weak_global = [{"favorable": False} for _ in range(5)]
         weak_india = [{"weight": 1.0, "health": 0.1}]
@@ -129,6 +149,9 @@ class TestStockFinderSmoke(unittest.TestCase):
             out_dir = Path(tmp)
             report = run_scan(demo=True, target_month=1, write_html=True, output_dir=out_dir)
             self.assertGreater(report["meta"]["stocks_scanned"], 20)
+            self.assertGreater(len(report["sections"]["cup_breakout"]), 0)
+            for row in report["sections"]["cup_breakout"]:
+                self.assertGreaterEqual(row["cup"]["years"], 1.0)
             for key in ("markdown", "json", "html"):
                 p = Path(report["output_files"][key])
                 self.assertTrue(p.exists(), f"Missing {key} file")
@@ -138,6 +161,7 @@ class TestStockFinderSmoke(unittest.TestCase):
             self.assertIn("Long-Term Breakout", md_text)
             self.assertIn("Short-Term Value Buy", md_text)
             self.assertIn("Long-Term Value Buy", md_text)
+            self.assertIn("Cup Breakout (≥ 1 Year)", md_text)
             self.assertIn("🔵 F&O", md_text)
             self.assertIn("🟠 Cash", md_text)
             self.assertIn("⚠️ F&O Ban", md_text)

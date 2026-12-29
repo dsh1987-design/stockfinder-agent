@@ -455,3 +455,110 @@ def analyze_mtf(
             f"{snapshots['1D'].get('rsi') or '-'}"
         ),
     }
+
+
+def _format_years_label(years: float, is_ath: bool) -> str:
+    nearest = round(years)
+    if abs(years - nearest) <= 0.15 and nearest >= 1:
+        base = "1 year" if nearest == 1 else f"{nearest} years"
+    else:
+        base = f"{years:.1f} years"
+    return f"{base} (ATH)" if is_ath else base
+
+
+def detect_cup_breakout(
+    daily_bars: Sequence[Bar | dict[str, Any]],
+    cup_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Detect a multi-year Cup / rounding-base breakout (minimum `min_years`, default 1.0 yr).
+
+    Strictly rejects breakouts shorter than `min_years`. When detected, reports exact
+    years since the prior peak high (rim), cup depth %, status (BREAKOUT / NEAR RIM),
+    and the classic cup measured-move target.
+    """
+    cfg = cup_cfg or {}
+    min_years = float(cfg.get("min_years", 1.0))
+    recent_bars = int(cfg.get("recent_breakout_bars", 20))
+    rim_tol = float(cfg.get("rim_tolerance_pct", 1.5)) / 100.0
+    min_depth = float(cfg.get("min_cup_depth_pct", 12.0))
+    max_depth = float(cfg.get("max_cup_depth_pct", 75.0))
+    max_below = float(cfg.get("max_pct_below_rim", 2.0))
+    max_above = float(cfg.get("max_pct_above_rim", 18.0))
+
+    norm = normalize_bars(daily_bars)
+    if len(norm) < recent_bars + 200:
+        return {"cup_found": False, "reason": "insufficient_history"}
+
+    last = norm[-1]
+    history = norm[:-recent_bars]
+    ceiling = last.close * (1.0 + rim_tol)
+
+    # Walk backward to find the most recent bar strictly higher than current close (with tolerance)
+    first_higher_idx = -1
+    for i in range(len(history) - 1, -1, -1):
+        if history[i].high > ceiling:
+            first_higher_idx = i
+            break
+
+    is_ath = first_higher_idx == -1
+    window_start = first_higher_idx + 1
+    window = history[window_start:]
+    if not window:
+        return {"cup_found": False, "reason": "no_cup_window"}
+
+    # Highest peak inside the unbroken window defines the cup rim
+    rim_rel_idx = max(range(len(window)), key=lambda idx: window[idx].high)
+    rim_abs_idx = window_start + rim_rel_idx
+    rim_bar = norm[rim_abs_idx]
+    rim_price = rim_bar.high
+
+    years = (last.date - rim_bar.date).days / 365.25
+    if years < min_years:
+        return {
+            "cup_found": False,
+            "reason": "under_min_years",
+            "years": round(years, 2),
+        }
+
+    # Measure cup bottom between prior peak and the recent breakout surge
+    cup_slice = norm[rim_abs_idx : len(norm) - recent_bars + 1]
+    if len(cup_slice) < 20:
+        return {"cup_found": False, "reason": "base_too_short"}
+
+    cup_low_bar = min(cup_slice, key=lambda b: b.low)
+    cup_low = cup_low_bar.low
+    cup_depth_pct = ((rim_price - cup_low) / rim_price * 100.0) if rim_price > 0 else 0.0
+    if not (min_depth <= cup_depth_pct <= max_depth):
+        return {
+            "cup_found": False,
+            "reason": "depth_out_of_range",
+            "cup_depth_pct": round(cup_depth_pct, 2),
+        }
+
+    pct_from_rim = ((last.close - rim_price) / rim_price * 100.0) if rim_price > 0 else 0.0
+    if pct_from_rim < -max_below or pct_from_rim > max_above:
+        return {
+            "cup_found": False,
+            "reason": "outside_rim_zone",
+            "pct_from_rim": round(pct_from_rim, 2),
+        }
+
+    status = "BREAKOUT" if last.close >= rim_price else "NEAR RIM"
+    measured_move = rim_price + (rim_price - cup_low)
+
+    return {
+        "cup_found": True,
+        "status": status,
+        "years": round(years, 1),
+        "years_exact": round(years, 2),
+        "breakout_label": _format_years_label(years, is_ath),
+        "is_ath": is_ath,
+        "rim_price": round(rim_price, 2),
+        "rim_date": rim_bar.date.isoformat(),
+        "cup_low": round(cup_low, 2),
+        "cup_low_date": cup_low_bar.date.isoformat(),
+        "cup_depth_pct": round(cup_depth_pct, 1),
+        "pct_from_rim": round(pct_from_rim, 2),
+        "measured_move_target": round(measured_move, 2),
+    }
+

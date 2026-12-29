@@ -23,11 +23,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from indicators import Bar, analyze_mtf
+from indicators import Bar, analyze_mtf, detect_cup_breakout
 from render_report import render_html, render_markdown
 from scoring import (
     compute_trade_levels,
     score_breakout_setup,
+    score_cup_breakout_setup,
     score_macro_regime,
     score_total,
     score_value_buy_setup,
@@ -60,6 +61,59 @@ def _generate_synthetic_bars(
         cur += timedelta(days=1)
 
     n = len(trading_days)
+    if pattern in ("cup_5yr", "cup_2yr", "cup_short_6m"):
+        cup_days = {"cup_5yr": 1300, "cup_2yr": 520, "cup_short_6m": 130}[pattern]
+        rim_target = base_price * 2.0
+        depth_mult = 0.62 if pattern == "cup_5yr" else (0.70 if pattern == "cup_2yr" else 0.78)
+        cup_bottom = rim_target * depth_mult
+        bars_cup: list[Bar] = []
+        for i, dt in enumerate(trading_days):
+            rem = n - 1 - i
+            vol_mult = 1.0
+            if rem > cup_days:
+                # Uptrend leading into the prior peak
+                progress = i / max(1, n - 1 - cup_days)
+                ideal = base_price + (rim_target - base_price) * (progress ** 0.9)
+            elif rem >= 15:
+                # Smooth U-shaped rounding cup base staying below rim_target
+                t = (cup_days - rem) / max(1, cup_days - 15)  # 0 at peak -> 1 near breakout
+                ideal = rim_target - (rim_target - cup_bottom) * math.sin(math.pi * t)
+                if t > 0.92:
+                    ideal = min(ideal, rim_target * 0.985)
+            else:
+                # Fresh breakout above prior peak
+                t = (15 - rem) / 15.0
+                ideal = rim_target * (0.985 + 0.055 * t)
+                vol_mult = 1.85 if rem <= 2 else 1.4
+            noise = rng.gauss(0.0, 0.008)
+            close_p = max(10.0, ideal * (1.0 + noise))
+            # Enforce exact rim peak and never prematurely cross during cup interior
+            if rem == cup_days:
+                close_p = rim_target
+                high_p = rim_target * 1.005
+                open_p = rim_target * 0.992
+                low_p = rim_target * 0.985
+            else:
+                if 15 <= rem < cup_days:
+                    close_p = min(close_p, rim_target * 0.982)
+                open_p = close_p * (1.0 + rng.gauss(0.0, 0.003))
+                high_p = max(open_p, close_p) * (1.0 + rng.uniform(0.002, 0.007))
+                if 15 <= rem < cup_days:
+                    high_p = min(high_p, rim_target * 0.988)
+                low_p = max(5.0, min(open_p, close_p) * (1.0 - rng.uniform(0.002, 0.007)))
+            base_vol = 1_100_000.0 * rng.uniform(0.75, 1.25)
+            bars_cup.append(
+                Bar(
+                    date=dt,
+                    open=round(open_p, 2),
+                    high=round(high_p, 2),
+                    low=round(low_p, 2),
+                    close=round(close_p, 2),
+                    volume=round(base_vol * vol_mult, 0),
+                )
+            )
+        return bars_cup
+
     price = base_price
     bars: list[Bar] = []
 
@@ -349,8 +403,17 @@ def run_scan(
     lt_breakout: list[dict[str, Any]] = []
     st_value: list[dict[str, Any]] = []
     lt_value: list[dict[str, Any]] = []
+    cup_breakout: list[dict[str, Any]] = []
 
-    demo_patterns = ["breakout_st", "breakout_lt", "value_pullback", "neutral", "weak"]
+    demo_patterns = [
+        "breakout_st",
+        "breakout_lt",
+        "value_pullback",
+        "cup_5yr",
+        "cup_2yr",
+        "neutral",
+        "weak",
+    ]
     demo_fundamentals = {
         "TCS": {"pe_vs_sector_ratio": 0.96, "peg": 1.4, "roce_pct": 58.0, "roe_pct": 48.0, "debt_to_equity": 0.05, "eps_growth_3y_pct": 12.0, "sales_growth_3y_pct": 11.0},
         "ICICIBANK": {"pe_vs_sector_ratio": 0.95, "peg": 1.1, "roce_pct": 17.0, "roe_pct": 17.5, "debt_to_equity": 0.5, "eps_growth_3y_pct": 22.0, "sales_growth_3y_pct": 16.0},
@@ -374,7 +437,7 @@ def run_scan(
                 years=10,
                 boost_month=month if pat != "weak" else None,
             )
-            news_pts = 8.0 if pat in ("breakout_st", "breakout_lt") else (7.0 if pat == "value_pullback" else 5.0)
+            news_pts = 8.0 if pat in ("breakout_st", "breakout_lt", "cup_5yr", "cup_2yr") else (7.0 if pat == "value_pullback" else 5.0)
             fundamentals = demo_fundamentals.get(sym)
         else:
             try:
@@ -403,7 +466,11 @@ def run_scan(
         sec_pts = float(sector_pts_map.get(sec, 7.5))
         badge = format_badge(stock["is_fno"], stock.get("is_fno_ban", False), cfg)
 
-        def _make_entry(setup_res: dict[str, Any], horizon: str) -> dict[str, Any]:
+        def _make_entry(
+            setup_res: dict[str, Any],
+            horizon: str,
+            extra: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
             tot = score_total(
                 global_pts=macro["global_points"],
                 india_pts=macro["india_points"],
@@ -423,7 +490,7 @@ def run_scan(
                 horizon=horizon,
                 cfg=cfg,
             )
-            return {
+            row = {
                 "symbol": sym,
                 "sector": sec,
                 "badge": badge,
@@ -434,6 +501,9 @@ def run_scan(
                 "tags": setup_res["tags"],
                 "trade": trade,
             }
+            if extra:
+                row.update(extra)
+            return row
 
         bo_st = score_breakout_setup(mtf, "short_term", cfg)
         if bo_st["qualified"]:
@@ -451,8 +521,19 @@ def run_scan(
         if vb_lt["qualified"]:
             lt_value.append(_make_entry(vb_lt, "long_term"))
 
+        cup = detect_cup_breakout(bars, cfg.get("cup_breakout_criteria"))
+        if cup.get("cup_found"):
+            cup_res = score_cup_breakout_setup(mtf, cup, cfg)
+            if cup_res["qualified"]:
+                cup_breakout.append(_make_entry(cup_res, "long_term", extra={"cup": cup}))
+
     for bucket in (st_breakout, lt_breakout, st_value, lt_value):
         bucket.sort(key=lambda x: x["score"]["total_score"], reverse=True)
+    # Sort Cup Breakouts by longest base years first, then highest score
+    cup_breakout.sort(
+        key=lambda x: (float(x["cup"]["years"]), x["score"]["total_score"]),
+        reverse=True,
+    )
 
     report = {
         "meta": {
@@ -471,6 +552,7 @@ def run_scan(
             "long_term_breakout": lt_breakout,
             "short_term_value_buy": st_value,
             "long_term_value_buy": lt_value,
+            "cup_breakout": cup_breakout,
         },
     }
 
@@ -532,7 +614,8 @@ def main() -> int:
         f"Scan complete ({report['meta']['mode']}): {report['meta']['stocks_scanned']} stocks | "
         f"Regime: {report['macro']['regime']} | "
         f"ST-BO={len(secs['short_term_breakout'])} LT-BO={len(secs['long_term_breakout'])} "
-        f"ST-VB={len(secs['short_term_value_buy'])} LT-VB={len(secs['long_term_value_buy'])}"
+        f"ST-VB={len(secs['short_term_value_buy'])} LT-VB={len(secs['long_term_value_buy'])} "
+        f"CUP={len(secs['cup_breakout'])}"
     )
     for k, p in report["output_files"].items():
         print(f"  {k}: {p}")

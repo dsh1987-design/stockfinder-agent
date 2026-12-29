@@ -385,6 +385,112 @@ def score_value_buy_setup(
     }
 
 
+def score_cup_breakout_setup(
+    mtf: dict[str, Any],
+    cup: dict[str, Any],
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Score a multi-year (>= 1 year) Cup Breakout setup out of 50 points."""
+    c_cfg = cfg["cup_breakout_criteria"]
+    if not cup.get("cup_found"):
+        return {
+            "setup_points": 0.0,
+            "qualified": False,
+            "breakdown": {},
+            "tags": [],
+        }
+
+    m, w, d = mtf["1M"], mtf["1W"], mtf["1D"]
+    notes: list[str] = [cup["breakout_label"], cup["status"]]
+    years = float(cup["years"])
+
+    # 1) Cup Duration (max 15 pts)
+    if years >= 5.0:
+        dur_pts = 15.0
+    elif years >= 3.0:
+        dur_pts = 12.0
+    elif years >= 2.0:
+        dur_pts = 9.0
+    else:
+        dur_pts = 6.0
+    if cup.get("is_ath"):
+        dur_pts = _clamp(dur_pts + 1.0, 0.0, 15.0)
+
+    # 2) Cup Quality & Rim Proximity (max 10 pts)
+    depth = float(cup["cup_depth_pct"])
+    pct_rim = float(cup["pct_from_rim"])
+    qual_pts = 0.0
+    if 20.0 <= depth <= 55.0:
+        qual_pts += 5.0
+        notes.append(f"Depth {depth:.0f}%")
+    else:
+        qual_pts += 3.0
+    if 0.0 <= pct_rim <= 8.0:
+        qual_pts += 5.0
+    elif -2.0 <= pct_rim < 0.0:
+        qual_pts += 3.5
+    else:
+        qual_pts += 2.5
+
+    # 3) MTF Trend & RSI (max 12 pts)
+    mtf_pts = 0.0
+    if m.get("above_ema20"):
+        mtf_pts += 4.0
+    if w.get("above_ema20"):
+        mtf_pts += 3.0
+    if d.get("above_ema20"):
+        mtf_pts += 2.0
+    if float(m.get("rsi") or 0.0) >= float(c_cfg.get("rsi_monthly_min", 55.0)):
+        mtf_pts += 3.0
+    mtf_pts = _clamp(mtf_pts, 0.0, 12.0)
+
+    # 4) Bollinger Band & ADX (max 6 pts)
+    bb_adx_pts = 0.0
+    if d.get("bb_upper_breakout") or w.get("bb_upper_breakout") or d.get("bb_squeeze"):
+        bb_adx_pts += 3.0
+    elif (d.get("bb_pct_b") or 0.0) >= 0.7:
+        bb_adx_pts += 2.0
+    d_adx = float(d.get("adx") or 0.0)
+    if d_adx >= 20.0 and d.get("adx_rising"):
+        bb_adx_pts += 3.0
+    elif d_adx >= 20.0:
+        bb_adx_pts += 2.0
+    bb_adx_pts = _clamp(bb_adx_pts, 0.0, 6.0)
+
+    # 5) Volume Confirmation (max 7 pts)
+    vr = float(d.get("vol_ratio") or 1.0)
+    if vr >= 2.0:
+        vol_pts = 7.0
+        notes.append(f"Vol {vr:.1f}x")
+    elif vr >= 1.5:
+        vol_pts = 5.5
+        notes.append(f"Vol {vr:.1f}x")
+    elif vr >= float(c_cfg.get("volume_ratio_min", 1.25)):
+        vol_pts = 4.0
+    else:
+        vol_pts = 1.5
+
+    total = round(dur_pts + qual_pts + mtf_pts + bb_adx_pts + vol_pts, 1)
+    qualified = bool(
+        years >= float(c_cfg.get("min_years", 1.0))
+        and (not c_cfg.get("require_above_ema20_monthly", True) or m.get("above_ema20"))
+        and (not c_cfg.get("require_above_ema20_weekly", True) or w.get("above_ema20"))
+    )
+
+    return {
+        "setup_points": total,
+        "qualified": qualified,
+        "breakdown": {
+            "cup_duration": round(dur_pts, 1),
+            "cup_quality_rim": round(qual_pts, 1),
+            "mtf_trend_rsi": round(mtf_pts, 1),
+            "bb_adx": round(bb_adx_pts, 1),
+            "volume": round(vol_pts, 1),
+        },
+        "tags": notes,
+    }
+
+
 def compute_trade_levels(
     entry: float,
     atr: float | None,
