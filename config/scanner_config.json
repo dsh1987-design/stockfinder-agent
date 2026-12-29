@@ -1,0 +1,121 @@
+{
+  "version": "1.0.0",
+  "universe": {
+    "name": "NIFTY 500",
+    "min_price_inr": 50,
+    "min_avg_daily_turnover_cr": 5.0
+  },
+  "horizons": {
+    "short_term": {
+      "label": "Short-Term (1–4 weeks)",
+      "trailing_ema": 20,
+      "min_rr": 1.5,
+      "atr_sl_cap_multiplier": 1.5,
+      "target_rr_multiples": [1.5, 2.5, 4.0]
+    },
+    "long_term": {
+      "label": "Long-Term (3–18+ months)",
+      "trailing_ema": 50,
+      "min_rr": 2.0,
+      "atr_sl_cap_multiplier": 2.0,
+      "target_rr_multiples": [2.0, 3.5, 5.0]
+    }
+  },
+  "scoring_weights": {
+    "global_indices": 5,
+    "indian_indices": 10,
+    "sector_performance": 15,
+    "seasonality_10y": 10,
+    "news_catalyst": 10,
+    "technical_fundamental_setup": 50
+  },
+  "rating_tiers": [
+    { "tier": "A+", "min_score": 80, "action": "High-conviction setup" },
+    { "tier": "A", "min_score": 68, "action": "Actionable setup" },
+    { "tier": "B", "min_score": 55, "action": "Selective / smaller size" },
+    { "tier": "Watchlist", "min_score": 0, "action": "Monitor for trigger" }
+  ],
+  "regime_adjustment": {
+    "mode": "reduce_and_flag",
+    "caution_threshold_pct": 0.45,
+    "bearish_threshold_pct": 0.30,
+    "caution_penalty_points": 4,
+    "bearish_penalty_points": 8
+  },
+  "indicators": {
+    "timeframes": ["1M", "1W", "1D"],
+    "rsi_period": 14,
+    "bb_period": 20,
+    "bb_std": 2.0,
+    "ema_periods": [20, 50, 200],
+    "adx_period": 14,
+    "atr_period": 14,
+    "volume_avg_period": 20,
+    "bb_squeeze_lookback_bars": 120,
+    "bb_squeeze_percentile": 25.0
+  },
+  "breakout_criteria": {
+    "short_term": {
+      "require_above_ema20_daily": true,
+      "require_above_ema20_weekly": false,
+      "require_above_ema20_monthly": false,
+      "rsi_daily_min": 55.0,
+      "rsi_daily_max": 74.0,
+      "rsi_weekly_min": 50.0,
+      "rsi_monthly_min": 50.0,
+      "adx_min": 20.0,
+      "require_adx_rising": true,
+      "volume_ratio_min": 1.5,
+      "max_pct_below_20d_high": 3.0
+    },
+    "long_term": {
+      "require_above_ema20_daily": true,
+      "require_above_ema50_daily": true,
+      "require_above_ema200_daily": true,
+      "require_above_ema20_weekly": true,
+      "require_above_ema20_monthly": true,
+      "rsi_daily_min": 52.0,
+      "rsi_daily_max": 75.0,
+      "rsi_weekly_min": 52.0,
+      "rsi_weekly_max": 72.0,
+      "rsi_monthly_min": 55.0,
+      "adx_min": 20.0,
+      "require_adx_rising": true,
+      "volume_ratio_min": 1.3,
+      "max_pct_below_52w_high": 8.0
+    }
+  },
+  "value_buy_criteria": {
+    "note": "MTF RSI Range-Shift rule: Monthly RSI > 60 required; compare Monthly/Weekly/Daily; Daily RSI reversing at ~40 RSI zone (configurable below via require_daily_rsi_above_60 if you also require Daily > 60 instead of reversal from ~40).",
+    "monthly_rsi_min": 60.0,
+    "weekly_rsi_min": 45.0,
+    "weekly_rsi_strong_threshold": 60.0,
+    "daily_reversal_zone_min": 35.0,
+    "daily_reversal_zone_max": 48.0,
+    "daily_rsi_hook_up_required": true,
+    "require_daily_rsi_above_60": false,
+    "optional_fundamentals_enabled": true,
+    "optional_fundamentals_bonus_max_pts": 8,
+    "optional_fundamentals_thresholds": {
+      "pe_vs_sector_max_ratio": 1.0,
+      "peg_max": 1.5,
+      "roce_min_pct": 15.0,
+      "roe_min_pct": 12.0,
+      "debt_to_equity_max": 0.8,
+      "eps_growth_3y_min_pct": 10.0,
+      "sales_growth_3y_min_pct": 8.0
+    }
+  },
+  "seasonality": {
+    "lookback_years": 10,
+    "min_years_for_full_score": 6,
+    "strong_win_rate_pct": 70.0,
+    "good_win_rate_pct": 60.0,
+    "strong_median_return_pct": 3.0
+  },
+  "badges": {
+    "fno": { "dot": "🔵", "label": "F&O", "color": "#2563eb" },
+    "cash": { "dot": "🟠", "label": "Cash", "color": "#ea580c" },
+    "fno_ban": { "dot": "⚠️", "label": "F&O Ban", "color": "#d97706" }
+  }
+}

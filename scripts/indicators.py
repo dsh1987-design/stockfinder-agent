@@ -1,0 +1,457 @@
+"""Pure-Python multi-timeframe (1M, 1W, 1D) technical indicator engine.
+
+Uses only the Python standard library so smoke tests and offline runs work
+without C extensions or TA-Lib. Accepts daily OHLCV bars as Bar objects or
+dicts containing date, open, high, low, close, volume.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+import math
+from typing import Any, Iterable, Sequence
+
+
+@dataclass(frozen=True)
+class Bar:
+    date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float = 0.0
+
+
+def normalize_bars(raw_bars: Iterable[Bar | dict[str, Any]]) -> list[Bar]:
+    """Convert iterable of Bar/dict rows into date-sorted Bar list."""
+    out: list[Bar] = []
+    for row in raw_bars:
+        if isinstance(row, Bar):
+            out.append(row)
+            continue
+        raw_date = row["date"]
+        if isinstance(raw_date, datetime):
+            dt = raw_date.date()
+        elif isinstance(raw_date, date):
+            dt = raw_date
+        else:
+            dt = date.fromisoformat(str(raw_date)[:10])
+        out.append(
+            Bar(
+                date=dt,
+                open=float(row["open"]),
+                high=float(row["high"]),
+                low=float(row["low"]),
+                close=float(row["close"]),
+                volume=float(row.get("volume", 0.0) or 0.0),
+            )
+        )
+    out.sort(key=lambda b: b.date)
+    return out
+
+
+def resample_bars(daily_bars: Sequence[Bar], timeframe: str) -> list[Bar]:
+    """Resample daily bars into 1D, 1W (ISO week), or 1M (calendar month)."""
+    bars = normalize_bars(daily_bars)
+    tf = timeframe.upper()
+    if tf in ("1D", "D", "DAILY"):
+        return bars
+    if tf not in ("1W", "W", "WEEKLY", "1M", "M", "MONTHLY"):
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+
+    buckets: dict[tuple[int, int], list[Bar]] = {}
+    for b in bars:
+        if tf in ("1W", "W", "WEEKLY"):
+            iso = b.date.isocalendar()
+            key = (iso.year, iso.week)
+        else:
+            key = (b.date.year, b.date.month)
+        buckets.setdefault(key, []).append(b)
+
+    aggregated: list[Bar] = []
+    for key in sorted(buckets.keys()):
+        group = buckets[key]
+        aggregated.append(
+            Bar(
+                date=group[-1].date,
+                open=group[0].open,
+                high=max(x.high for x in group),
+                low=min(x.low for x in group),
+                close=group[-1].close,
+                volume=sum(x.volume for x in group),
+            )
+        )
+    return aggregated
+
+
+def ema(values: Sequence[float], period: int) -> list[float | None]:
+    """Exponential moving average seeded by simple mean of first `period` values."""
+    n = len(values)
+    result: list[float | None] = [None] * n
+    if n < period or period <= 0:
+        return result
+    seed = sum(values[:period]) / period
+    result[period - 1] = seed
+    mult = 2.0 / (period + 1)
+    prev = seed
+    for i in range(period, n):
+        curr = (values[i] - prev) * mult + prev
+        result[i] = curr
+        prev = curr
+    return result
+
+
+def rsi_wilder(closes: Sequence[float], period: int = 14) -> list[float | None]:
+    """Wilder's Relative Strength Index (RSI)."""
+    n = len(closes)
+    result: list[float | None] = [None] * n
+    if n <= period:
+        return result
+
+    gains: list[float] = []
+    losses: list[float] = []
+    for i in range(1, period + 1):
+        delta = closes[i] - closes[i - 1]
+        gains.append(max(delta, 0.0))
+        losses.append(max(-delta, 0.0))
+
+    avg_gain = sum(gains) / period
+    avg_loss = sum(losses) / period
+
+    def _to_rsi(ag: float, al: float) -> float:
+        if al == 0.0:
+            return 100.0 if ag > 0.0 else 50.0
+        rs = ag / al
+        return 100.0 - (100.0 / (1.0 + rs))
+
+    result[period] = _to_rsi(avg_gain, avg_loss)
+    for i in range(period + 1, n):
+        delta = closes[i] - closes[i - 1]
+        gain = max(delta, 0.0)
+        loss = max(-delta, 0.0)
+        avg_gain = ((avg_gain * (period - 1)) + gain) / period
+        avg_loss = ((avg_loss * (period - 1)) + loss) / period
+        result[i] = _to_rsi(avg_gain, avg_loss)
+    return result
+
+
+def bollinger_bands(
+    closes: Sequence[float], period: int = 20, num_std: float = 2.0
+) -> dict[str, list[float | None]]:
+    """Bollinger Bands (middle, upper, lower, bandwidth %, %B)."""
+    n = len(closes)
+    mid: list[float | None] = [None] * n
+    upper: list[float | None] = [None] * n
+    lower: list[float | None] = [None] * n
+    bandwidth: list[float | None] = [None] * n
+    pct_b: list[float | None] = [None] * n
+
+    if n < period:
+        return {
+            "mid": mid,
+            "upper": upper,
+            "lower": lower,
+            "bandwidth": bandwidth,
+            "pct_b": pct_b,
+        }
+
+    for i in range(period - 1, n):
+        window = closes[i - period + 1 : i + 1]
+        mean = sum(window) / period
+        var = sum((x - mean) ** 2 for x in window) / period
+        std = math.sqrt(var)
+        up = mean + num_std * std
+        lo = mean - num_std * std
+        mid[i] = mean
+        upper[i] = up
+        lower[i] = lo
+        bandwidth[i] = ((up - lo) / mean * 100.0) if mean else 0.0
+        span = up - lo
+        pct_b[i] = ((closes[i] - lo) / span) if span > 0 else 0.5
+
+    return {
+        "mid": mid,
+        "upper": upper,
+        "lower": lower,
+        "bandwidth": bandwidth,
+        "pct_b": pct_b,
+    }
+
+
+def atr_wilder(bars: Sequence[Bar], period: int = 14) -> list[float | None]:
+    """Wilder's Average True Range (ATR)."""
+    n = len(bars)
+    result: list[float | None] = [None] * n
+    if n <= period:
+        return result
+
+    trs: list[float] = [0.0]
+    for i in range(1, n):
+        h_l = bars[i].high - bars[i].low
+        h_pc = abs(bars[i].high - bars[i - 1].close)
+        l_pc = abs(bars[i].low - bars[i - 1].close)
+        trs.append(max(h_l, h_pc, l_pc))
+
+    atr = sum(trs[1 : period + 1]) / period
+    result[period] = atr
+    for i in range(period + 1, n):
+        atr = ((atr * (period - 1)) + trs[i]) / period
+        result[i] = atr
+    return result
+
+
+def adx_wilder(
+    bars: Sequence[Bar], period: int = 14
+) -> dict[str, list[float | None]]:
+    """Wilder's ADX, +DI, and -DI."""
+    n = len(bars)
+    adx_out: list[float | None] = [None] * n
+    pdi_out: list[float | None] = [None] * n
+    mdi_out: list[float | None] = [None] * n
+    if n <= period * 2:
+        return {"adx": adx_out, "plus_di": pdi_out, "minus_di": mdi_out}
+
+    tr_list: list[float] = [0.0]
+    pdm_list: list[float] = [0.0]
+    mdm_list: list[float] = [0.0]
+
+    for i in range(1, n):
+        up_move = bars[i].high - bars[i - 1].high
+        down_move = bars[i - 1].low - bars[i].low
+        pdm_list.append(up_move if (up_move > down_move and up_move > 0) else 0.0)
+        mdm_list.append(down_move if (down_move > up_move and down_move > 0) else 0.0)
+        tr_list.append(
+            max(
+                bars[i].high - bars[i].low,
+                abs(bars[i].high - bars[i - 1].close),
+                abs(bars[i].low - bars[i - 1].close),
+            )
+        )
+
+    tr_s = sum(tr_list[1 : period + 1])
+    pdm_s = sum(pdm_list[1 : period + 1])
+    mdm_s = sum(mdm_list[1 : period + 1])
+
+    dx_vals: list[float] = []
+    for i in range(period, n):
+        if i > period:
+            tr_s = tr_s - (tr_s / period) + tr_list[i]
+            pdm_s = pdm_s - (pdm_s / period) + pdm_list[i]
+            mdm_s = mdm_s - (mdm_s / period) + mdm_list[i]
+
+        pdi = (100.0 * pdm_s / tr_s) if tr_s > 0 else 0.0
+        mdi = (100.0 * mdm_s / tr_s) if tr_s > 0 else 0.0
+        pdi_out[i] = pdi
+        mdi_out[i] = mdi
+        denom = pdi + mdi
+        dx = (100.0 * abs(pdi - mdi) / denom) if denom > 0 else 0.0
+        dx_vals.append(dx)
+
+        if len(dx_vals) == period:
+            adx_out[i] = sum(dx_vals) / period
+        elif len(dx_vals) > period and adx_out[i - 1] is not None:
+            adx_out[i] = ((adx_out[i - 1] * (period - 1)) + dx) / period
+
+    return {"adx": adx_out, "plus_di": pdi_out, "minus_di": mdi_out}
+
+
+def _round_or_none(val: float | None, digits: int = 2) -> float | None:
+    return round(val, digits) if val is not None else None
+
+
+def _is_bullish_reversal_candle(bars: Sequence[Bar]) -> bool:
+    if len(bars) < 2:
+        return False
+    curr, prev = bars[-1], bars[-2]
+    rng = max(curr.high - curr.low, 1e-9)
+    body = abs(curr.close - curr.open)
+    lower_wick = min(curr.open, curr.close) - curr.low
+    upper_half_close = (curr.close - curr.low) / rng >= 0.55
+
+    green_close = curr.close > curr.open
+    hammer = (lower_wick >= 1.5 * max(body, rng * 0.05)) and upper_half_close
+    bullish_engulf = (
+        green_close
+        and prev.close < prev.open
+        and curr.close >= prev.open
+        and curr.open <= prev.close
+    )
+    higher_close_turn = green_close and curr.close > prev.close and upper_half_close
+    return bool(hammer or bullish_engulf or higher_close_turn)
+
+
+def compute_timeframe_snapshot(
+    bars: Sequence[Bar], indicator_cfg: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Compute a complete technical snapshot for one timeframe."""
+    cfg = indicator_cfg or {}
+    rsi_p = int(cfg.get("rsi_period", 14))
+    bb_p = int(cfg.get("bb_period", 20))
+    bb_std = float(cfg.get("bb_std", 2.0))
+    adx_p = int(cfg.get("adx_period", 14))
+    atr_p = int(cfg.get("atr_period", 14))
+    vol_p = int(cfg.get("volume_avg_period", 20))
+    sq_lookback = int(cfg.get("bb_squeeze_lookback_bars", 120))
+    sq_pct = float(cfg.get("bb_squeeze_percentile", 25.0))
+
+    norm = normalize_bars(bars)
+    if not norm:
+        return {"bars": 0, "trend": "N/A"}
+
+    closes = [b.close for b in norm]
+    volumes = [b.volume for b in norm]
+    last = norm[-1]
+    prev = norm[-2] if len(norm) >= 2 else last
+
+    ema20 = ema(closes, 20)
+    ema50 = ema(closes, 50)
+    ema200 = ema(closes, 200)
+    rsi = rsi_wilder(closes, rsi_p)
+    bb = bollinger_bands(closes, bb_p, bb_std)
+    atr = atr_wilder(norm, atr_p)
+    adx_data = adx_wilder(norm, adx_p)
+
+    # Volume ratio against prior `vol_p` bars (or available bars)
+    prior_vols = volumes[max(0, len(volumes) - vol_p - 1) : -1]
+    avg_vol = (sum(prior_vols) / len(prior_vols)) if prior_vols else 0.0
+    vol_ratio = (last.volume / avg_vol) if avg_vol > 0 else 1.0
+
+    # BB squeeze check (bandwidth percentile over recent lookback)
+    bw_window = [x for x in bb["bandwidth"][-sq_lookback:] if x is not None]
+    cur_bw = bb["bandwidth"][-1]
+    prev_bw = bb["bandwidth"][-2] if len(bb["bandwidth"]) >= 2 else None
+    bb_squeeze = False
+    bb_expanding = False
+    if cur_bw is not None and len(bw_window) >= 10:
+        rank = sum(1 for x in bw_window if x <= cur_bw) / len(bw_window) * 100.0
+        bb_squeeze = rank <= sq_pct
+        if prev_bw is not None:
+            bb_expanding = cur_bw > prev_bw
+
+    # Lookback highs / lows
+    high_20 = max(b.high for b in norm[-20:])
+    low_20 = min(b.low for b in norm[-20:])
+    high_252 = max(b.high for b in norm[-252:])
+    swing_low_10 = min(b.low for b in norm[-10:])
+
+    pct_from_20h = ((high_20 - last.close) / high_20 * 100.0) if high_20 > 0 else 0.0
+    pct_from_52wh = ((high_252 - last.close) / high_252 * 100.0) if high_252 > 0 else 0.0
+
+    candle_rng = max(last.high - last.low, 1e-9)
+    candle_strength = (last.close - last.low) / candle_rng
+
+    cur_rsi = rsi[-1]
+    prev_rsi = rsi[-2] if len(rsi) >= 2 else None
+    cur_adx = adx_data["adx"][-1]
+    prev_adx = adx_data["adx"][-2] if len(adx_data["adx"]) >= 2 else None
+    cur_pdi = adx_data["plus_di"][-1]
+    cur_mdi = adx_data["minus_di"][-1]
+
+    above_e20 = ema20[-1] is not None and last.close > ema20[-1]
+    above_e50 = ema50[-1] is not None and last.close > ema50[-1]
+    above_e200 = ema200[-1] is not None and last.close > ema200[-1]
+
+    bb_up = bb["upper"][-1]
+    bb_mid = bb["mid"][-1]
+    bb_lo = bb["lower"][-1]
+    bb_upper_breakout = bb_up is not None and last.close >= bb_up * 0.985
+    recent_lows = [b.low for b in norm[-5:]]
+    bb_lower_touch = bb_lo is not None and min(recent_lows) <= bb_lo * 1.02
+
+    # Recent RSI trough (for Value Buy ~40 RSI reversal detection)
+    recent_rsi = [x for x in rsi[-6:] if x is not None]
+    rsi_min_recent = min(recent_rsi) if recent_rsi else cur_rsi
+
+    if above_e20 and (cur_rsi or 0) >= 55:
+        trend = "BULL"
+    elif above_e20 or (cur_rsi or 0) >= 48:
+        trend = "NEUTRAL"
+    else:
+        trend = "BEAR"
+
+    return {
+        "bars": len(norm),
+        "date": last.date.isoformat(),
+        "close": round(last.close, 2),
+        "prev_close": round(prev.close, 2),
+        "pct_change": round((last.close - prev.close) / prev.close * 100.0, 2)
+        if prev.close
+        else 0.0,
+        "ema20": _round_or_none(ema20[-1]),
+        "ema50": _round_or_none(ema50[-1]),
+        "ema200": _round_or_none(ema200[-1]),
+        "above_ema20": bool(above_e20),
+        "above_ema50": bool(above_e50),
+        "above_ema200": bool(above_e200),
+        "rsi": _round_or_none(cur_rsi),
+        "rsi_prev": _round_or_none(prev_rsi),
+        "rsi_rising": bool(cur_rsi is not None and prev_rsi is not None and cur_rsi > prev_rsi),
+        "rsi_min_recent": _round_or_none(rsi_min_recent),
+        "bb_upper": _round_or_none(bb_up),
+        "bb_mid": _round_or_none(bb_mid),
+        "bb_lower": _round_or_none(bb_lo),
+        "bb_bandwidth": _round_or_none(cur_bw),
+        "bb_pct_b": _round_or_none(bb["pct_b"][-1]),
+        "bb_squeeze": bool(bb_squeeze),
+        "bb_expanding": bool(bb_expanding),
+        "bb_upper_breakout": bool(bb_upper_breakout),
+        "bb_lower_touch": bool(bb_lower_touch),
+        "adx": _round_or_none(cur_adx),
+        "adx_prev": _round_or_none(prev_adx),
+        "adx_rising": bool(cur_adx is not None and prev_adx is not None and cur_adx > prev_adx),
+        "plus_di": _round_or_none(cur_pdi),
+        "minus_di": _round_or_none(cur_mdi),
+        "atr": _round_or_none(atr[-1]),
+        "vol_ratio": round(vol_ratio, 2),
+        "avg_daily_turnover_cr": round((last.close * avg_vol) / 1e7, 2) if avg_vol > 0 else 0.0,
+        "high_20": round(high_20, 2),
+        "low_20": round(low_20, 2),
+        "swing_low_10": round(swing_low_10, 2),
+        "high_252": round(high_252, 2),
+        "pct_from_20_high": round(pct_from_20h, 2),
+        "pct_from_52w_high": round(pct_from_52wh, 2),
+        "candle_strength": round(candle_strength, 2),
+        "bullish_reversal": _is_bullish_reversal_candle(norm),
+        "trend": trend,
+    }
+
+
+def analyze_mtf(
+    daily_bars: Sequence[Bar | dict[str, Any]],
+    indicator_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run mandatory Monthly (1M), Weekly (1W), and Daily (1D) comparison."""
+    norm = normalize_bars(daily_bars)
+    snapshots = {
+        "1M": compute_timeframe_snapshot(resample_bars(norm, "1M"), indicator_cfg),
+        "1W": compute_timeframe_snapshot(resample_bars(norm, "1W"), indicator_cfg),
+        "1D": compute_timeframe_snapshot(norm, indicator_cfg),
+    }
+
+    bull_count = sum(1 for tf in ("1M", "1W", "1D") if snapshots[tf]["trend"] == "BULL")
+    if bull_count == 3:
+        alignment = "3/3 BULL"
+    elif bull_count == 2:
+        alignment = "2/3 BULL"
+    elif bull_count == 1:
+        alignment = "1/3 BULL"
+    else:
+        alignment = "0/3 BEAR/MIXED"
+
+    return {
+        "1M": snapshots["1M"],
+        "1W": snapshots["1W"],
+        "1D": snapshots["1D"],
+        "alignment": alignment,
+        "summary_badge": (
+            f"M:{snapshots['1M']['trend']} · "
+            f"W:{snapshots['1W']['trend']} · "
+            f"D:{snapshots['1D']['trend']}"
+        ),
+        "rsi_mtf": (
+            f"{snapshots['1M'].get('rsi') or '-'} / "
+            f"{snapshots['1W'].get('rsi') or '-'} / "
+            f"{snapshots['1D'].get('rsi') or '-'}"
+        ),
+    }

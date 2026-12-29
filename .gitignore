@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+reports/scan_*.json
+reports/scan_*.md
+reports/scan_*.html
