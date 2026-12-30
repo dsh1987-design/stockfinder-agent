@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Supertrend Backtest (5Y){% endblock %}
 {% block page_heading %}Crypto &amp; Commodities Supertrend Backtest{% endblock %}
-{% block page_sub %}BTC/USD · ETH/USD · Natgas/USD · XAU/USD · ST(10,3) &amp; ST(10,4) · All 96 Combinations (1D 5Y · 1W 5Y · 4H 2Y · 1W+1D MTF){% endblock %}
+{% block page_sub %}BTC/USD · ETH/USD · Natgas/USD · XAU/USD · ST(10,3) &amp; ST(10,4) · All 120 Combinations (1D 5Y · 1W 5Y · 4H 2Y · 1H 2Y · 1W+1D MTF){% endblock %}
 
 {% block content %}
 <div class="card" style="background:linear-gradient(135deg,#ffffff,#eff6ff);border-color:#bfdbfe">
@@ -14,8 +14,8 @@
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn" href="/api/supertrend/export.csv">↓ Export All 96 CSV</a>
-      <button class="btn btn-primary" id="rerunBtBtn" onclick="rerunBacktest()">↻ Refresh Live 5Y Data</button>
+      <a class="btn" href="/api/supertrend/export.csv">↓ Export All 120 CSV</a>
+      <button class="btn btn-primary" id="rerunBtBtn" onclick="rerunBacktest()">↻ Refresh Live Data</button>
     </div>
   </div>
 </div>
@@ -38,6 +38,7 @@
         <option value="1D">1D (5 Years)</option>
         <option value="1W" selected>1W (5 Years)</option>
         <option value="4H">4H (2 Years)</option>
+        <option value="1H">1H (2 Years)</option>
         <option value="1W+1D">1W+1D MTF (5Y)</option>
       </select>
       <select id="cmpMode" class="btn btn-sm" onchange="renderComparison()">
@@ -59,10 +60,10 @@
   </div>
 </div>
 
-<!-- Master 96-Combination Comparison Matrix -->
+<!-- Master 120-Combination Comparison Matrix -->
 <div class="card" id="btMatrix">
   <div class="card-head">
-    <h2>All 96 Strategy Combinations (Click Any Row for Full Deep-Dive)</h2>
+    <h2>All 120 Strategy Combinations (Click Any Row for Full Deep-Dive)</h2>
     <span class="muted">Sorted by Net Return % by default · Click headers to sort</span>
   </div>
   <div class="card-body" style="padding-bottom:6px">
@@ -84,6 +85,7 @@
         <option value="1D">1D (5Y)</option>
         <option value="1W">1W (5Y)</option>
         <option value="4H">4H (2Y)</option>
+        <option value="1H">1H (2Y)</option>
         <option value="1W+1D">1W+1D MTF (5Y)</option>
       </select>
       <select id="fMode" onchange="renderMatrix()">
@@ -186,7 +188,7 @@
       <li><strong>Zero Look-Ahead:</strong> Supertrend(period=10, multiplier=3 &amp; 4) uses Wilder's ATR and standard monotonic band ratcheting evaluated strictly on completed bar closes.</li>
       <li><strong>MTF `1W+1D` Combo:</strong> Each daily crossover reads only the <em>prior completed week's</em> Supertrend direction to avoid intra-week look-ahead bias.</li>
       <li><strong>Data Sources:</strong> Yahoo Finance v8 Chart API — <code>BTC-USD</code>, <code>ETH-USD</code>, <code>NG=F</code> (Natgas Futures), and <code>GC=F</code> (COMEX Gold Futures proxy since Yahoo returns 404 for spot <code>XAUUSD=X</code>).</li>
-      <li><strong>Time Windows:</strong> <code>1D</code>, <code>1W</code>, and <code>1W+1D</code> span the full <strong>5 years</strong>; <code>4H</code> is resampled from Yahoo's maximum ~2-year (730d) hourly archive.</li>
+      <li><strong>Time Windows:</strong> <code>1D</code>, <code>1W</code>, and <code>1W+1D</code> span the full <strong>5 years</strong>; <code>1H</code> and <code>4H</code> use Yahoo's maximum ~2-year (730d) hourly archive.</li>
       <li><strong>Cost Model:</strong> Crypto fees modeled at <strong>0.10% round-trip</strong> (0.05%/side); Commodities at <strong>0.05% round-trip</strong> (0.025%/side). Live slippage and futures roll costs may vary.</li>
     </ul>
   </div>
@@ -221,7 +223,7 @@ async function loadBacktest() {
 
 async function rerunBacktest() {
   const btn = document.getElementById('rerunBtBtn');
-  btn.disabled = true; btn.textContent = 'Running 96 combos...';
+  btn.disabled = true; btn.textContent = 'Running 120 combos...';
   try {
     const res = await fetch('/api/supertrend/run', { method: 'POST' });
     if (!res.ok) throw new Error('Backtest failed');
@@ -229,7 +231,7 @@ async function rerunBacktest() {
   } catch (e) {
     alert(e.message);
   } finally {
-    btn.disabled = false; btn.textContent = '↻ Refresh Live 5Y Data';
+    btn.disabled = false; btn.textContent = '↻ Refresh Live Data';
   }
 }
 
@@ -237,15 +239,15 @@ function renderAssets() {
   const wrap = document.getElementById('assetCards');
   wrap.innerHTML = BT.assets.map(a => {
     const d103 = BT.results.find(r => r.asset_id === a.id && r.timeframe === '1D' && r.params === 'ST(10,3)' && r.mode === 'sar');
-    const d104 = BT.results.find(r => r.asset_id === a.id && r.timeframe === '1D' && r.params === 'ST(10,4)' && r.mode === 'sar');
+    const h103 = BT.results.find(r => r.asset_id === a.id && r.timeframe === '1H' && r.params === 'ST(10,3)' && r.mode === 'sar');
     const pill = s => s === 'BULLISH' ? '<span class="pill bull">BULL</span>' : '<span class="pill bear">BEAR</span>';
     return `<div class="kpi">
       <div class="lbl">${a.label} · ${a.asset_class} (${a.ticker})</div>
       <div class="val" style="font-size:20px">${fmtPrice(a.last_price)}</div>
-      <div class="sub">${a.daily_bars}d / ${a.four_h_bars}×4h bars · RT fee ${a.fee_rt_pct}%</div>
+      <div class="sub">${a.daily_bars}d / ${a.four_h_bars}×4h / ${a.hourly_bars || '-'}×1h · RT fee ${a.fee_rt_pct}%</div>
       <div style="margin-top:6px;display:flex;gap:8px;font-size:11px">
-        <span>1D (10,3): ${pill(d103?.current_signal)}</span>
-        <span>1D (10,4): ${pill(d104?.current_signal)}</span>
+        <span>1D: ${pill(d103?.current_signal)}</span>
+        <span>1H: ${pill(h103?.current_signal)}</span>
       </div>
     </div>`;
   }).join('');

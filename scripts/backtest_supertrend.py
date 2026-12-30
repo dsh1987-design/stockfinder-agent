@@ -35,7 +35,7 @@ ASSETS = [
         "ticker": "BTC-USD",
         "asset_class": "Crypto",
         "fee_per_side_pct": 0.05,  # 0.10% round-trip
-        "bars_per_year": {"1D": 365.0, "1W": 52.0, "4H": 2190.0, "1W+1D": 365.0},
+        "bars_per_year": {"1D": 365.0, "1W": 52.0, "4H": 2190.0, "1H": 8760.0, "1W+1D": 365.0},
         "note": "24/7 spot crypto on Yahoo Finance",
     },
     {
@@ -44,7 +44,7 @@ ASSETS = [
         "ticker": "ETH-USD",
         "asset_class": "Crypto",
         "fee_per_side_pct": 0.05,
-        "bars_per_year": {"1D": 365.0, "1W": 52.0, "4H": 2190.0, "1W+1D": 365.0},
+        "bars_per_year": {"1D": 365.0, "1W": 52.0, "4H": 2190.0, "1H": 8760.0, "1W+1D": 365.0},
         "note": "24/7 spot crypto on Yahoo Finance",
     },
     {
@@ -53,7 +53,7 @@ ASSETS = [
         "ticker": "NG=F",
         "asset_class": "Commodity",
         "fee_per_side_pct": 0.025,  # 0.05% round-trip
-        "bars_per_year": {"1D": 252.0, "1W": 52.0, "4H": 1512.0, "1W+1D": 252.0},
+        "bars_per_year": {"1D": 252.0, "1W": 52.0, "4H": 1512.0, "1H": 5796.0, "1W+1D": 252.0},
         "note": "Henry Hub Natural Gas Futures (NG=F); includes contract roll gaps",
     },
     {
@@ -62,7 +62,7 @@ ASSETS = [
         "ticker": "GC=F",
         "asset_class": "Commodity",
         "fee_per_side_pct": 0.025,
-        "bars_per_year": {"1D": 252.0, "1W": 52.0, "4H": 1512.0, "1W+1D": 252.0},
+        "bars_per_year": {"1D": 252.0, "1W": 52.0, "4H": 1512.0, "1H": 5796.0, "1W+1D": 252.0},
         "note": "COMEX Gold Futures proxy (GC=F); spot XAUUSD=X unavailable (404) on Yahoo",
     },
 ]
@@ -575,6 +575,7 @@ def run_all_backtests(save_path: Path | None = OUTPUT_JSON) -> dict[str, Any]:
                 "daily_bars": len(daily),
                 "weekly_bars": len(weekly),
                 "four_h_bars": len(four_h),
+                "hourly_bars": len(hourly),
                 "note": asset["note"],
             }
         )
@@ -595,6 +596,7 @@ def run_all_backtests(save_path: Path | None = OUTPUT_JSON) -> dict[str, Any]:
                 ("1D", daily, None),
                 ("1W", weekly, None),
                 ("4H", four_h, None),
+                ("1H", hourly, None),
                 ("1W+1D", daily, wk_dirs_map if wk_dirs_map else None),
             ]
             for tf_name, tf_candles, wf_map in tf_sets:
@@ -632,11 +634,11 @@ def run_all_backtests(save_path: Path | None = OUTPUT_JSON) -> dict[str, Any]:
             "initial_capital_usd": INITIAL_CAPITAL,
             "total_combinations": len(results),
             "params": ["ST(10,3)", "ST(10,4)"],
-            "timeframes": ["1D (5Y)", "1W (5Y)", "4H (2Y)", "1W+1D MTF (5Y)"],
+            "timeframes": ["1D (5Y)", "1W (5Y)", "4H (2Y)", "1H (2Y)", "1W+1D MTF (5Y)"],
             "modes": [m[1] for m in MODES],
             "notes": [
                 "Signals evaluated strictly on completed bar closes (zero look-ahead bias).",
-                "4H window covers Yahoo Finance's maximum ~2-year (730d) hourly history; 1D, 1W, and 1W+1D cover the full 5-year window.",
+                "1H and 4H windows cover Yahoo Finance's maximum ~2-year (730d) hourly history; 1D, 1W, and 1W+1D cover the full 5-year window.",
                 "XAU/USD uses COMEX Gold Futures (GC=F) proxy because Yahoo returns HTTP 404 for spot XAUUSD=X.",
                 "Fees modeled at 0.10% round-trip for Crypto (BTC/ETH) and 0.05% round-trip for Commodities (Natgas/XAU).",
             ],

@@ -45,7 +45,7 @@ Standard TradingView-aligned Supertrend `(period, multiplier)` on completed bars
    - From Bullish (`+1`) → Bearish (`-1`) when `Close_t < FinalLower_t`.
 7. **Zero Look-Ahead**: Signals are evaluated strictly on **completed bar closes**. For the `1W Filter + 1D Entry` MTF combo, daily bar `t` reads only the **last completed prior week**'s Supertrend direction.
 
-## 3. All Combinations Tested (96 Total Combos)
+## 3. All Combinations Tested (120 Total Combos)
 
 - **Parameters**: `Supertrend(10, 3)` and `Supertrend(10, 4)`
 - **Modes** (per user instruction: bullish crossover buy, bearish crossover sell/exit):
@@ -56,6 +56,7 @@ Standard TradingView-aligned Supertrend `(period, multiplier)` on completed bars
   - `1D` (Daily, full **5 years**)
   - `1W` (Weekly, full **5 years** resampled from daily)
   - `4H` (4-Hour, **~2 years** resampled from Yahoo `2y/1h` max limit)
+  - `1H` (Hourly, **~2 years** max Yahoo `2y/1h` limit)
   - `1W+1D` (MTF: Weekly Supertrend trend filter + Daily Supertrend crossover entry/exit, **5 years**)
 
 ## 4. Required Insights & Metrics

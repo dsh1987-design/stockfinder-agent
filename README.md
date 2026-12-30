@@ -88,7 +88,7 @@ Open `http://localhost:8080` for all 7 pages:
 - `/value-buy` — Short-Term & Long-Term Value Buy scanners (MTF RSI 60/40, optional fundamentals, CSV export)
 - `/cup-breakouts` — Multi-Year Cup Breakout scanner (`≥ 1 year`, breakout years bar chart, depth vs score scatter)
 - `/insights` — Strategy comparison, 10Y seasonality scatter, Cash/F&O/Ban donut, MTF alignment & tier charts
-- `/supertrend-backtest` — 5-year **Supertrend(10,3) & (10,4)** backtest across `BTC/USD`, `ETH/USD`, `Natgas/USD`, `XAU/USD` (all 96 combos, equity/drawdown/overlay charts, monthly heatmap, trade log, CSV export)
+- `/supertrend-backtest` — **Supertrend(10,3) & (10,4)** backtest across `BTC/USD`, `ETH/USD`, `Natgas/USD`, `XAU/USD` (`1D 5Y`, `1W 5Y`, `4H 2Y`, `1H 2Y`, `1W+1D MTF` — all 120 combos, equity/drawdown/overlay charts, monthly heatmap, trade log, CSV export)
 - `/stock/<SYMBOL>` — Interactive Candlestick + EMA 20/50/200 + Bollinger Bands + Entry/SL/T1–T3 + Volume + RSI(14) chart, Live TradingView tab, MTF comparison table, and 10Y seasonality bar chart
 - `/chartink` — One-click copyable Chartink pre-filter clauses & active `scanner_config.json` rubric
 

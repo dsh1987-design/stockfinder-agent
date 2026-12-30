@@ -90,11 +90,17 @@ class TestWebApp(unittest.TestCase):
         self.assertEqual(api.status_code, 200)
         data = api.json()
         self.assertEqual(len(data["assets"]), 4)
-        self.assertEqual(len(data["results"]), 96)
+        self.assertEqual(len(data["results"]), 120)
         labels = {a["label"] for a in data["assets"]}
         self.assertEqual(labels, {"BTC/USD", "ETH/USD", "Natgas/USD", "XAU/USD"})
         params = {r["params"] for r in data["results"]}
         self.assertEqual(params, {"ST(10,3)", "ST(10,4)"})
+        tfs = {r["timeframe"] for r in data["results"]}
+        self.assertIn("1H", tfs)
+        self.assertIn("4H", tfs)
+        self.assertIn("1D", tfs)
+        self.assertIn("1W", tfs)
+        self.assertIn("1W+1D", tfs)
 
         csv_resp = self.client.get("/api/supertrend/export.csv")
         self.assertEqual(csv_resp.status_code, 200)
