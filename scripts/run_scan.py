@@ -181,43 +181,109 @@ def _generate_synthetic_bars(
     return bars
 
 
-def _fetch_yfinance_bars(ticker: str, period: str = "10y") -> list[Bar]:
-    import yfinance as yf  # type: ignore
+def _fetch_yfinance_bars(ticker: str, period: str = "10y", fetch_live_ltp: bool = True) -> list[Bar]:
+    """Fetch OHLCV candles + realtime regularMarketPrice via Yahoo Finance v8 Chart API."""
+    from datetime import datetime, timezone
+    from urllib.parse import quote
+    import requests  # type: ignore
 
-    df = yf.download(ticker, period=period, interval="1d", progress=False, auto_adjust=True)
-    if df is None or df.empty:
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(ticker, safe='^=')}"
+        f"?range={period}&interval=1d&events=div%2Csplits"
+    )
+    resp = requests.get(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json",
+        },
+        timeout=10,
+    )
+    if resp.status_code != 200:
         return []
-    bars: list[Bar] = []
-    for idx, row in df.iterrows():
-        dt = idx.date() if hasattr(idx, "date") else date.fromisoformat(str(idx)[:10])
 
-        def _val(col: str) -> float:
-            v = row[col]
-            if hasattr(v, "iloc"):
-                v = v.iloc[0]
-            return float(v)
+    payload = resp.json()
+    results = (payload.get("chart") or {}).get("result") or []
+    if not results:
+        return []
+    res = results[0]
+    meta = res.get("meta") or {}
+    timestamps = res.get("timestamp") or []
+    quote_list = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+    opens = quote_list.get("open") or []
+    highs = quote_list.get("high") or []
+    lows = quote_list.get("low") or []
+    closes = quote_list.get("close") or []
+    volumes = quote_list.get("volume") or []
 
-        bars.append(
-            Bar(
+    bars_by_date: dict[date, Bar] = {}
+    for i, ts in enumerate(timestamps):
+        if ts is None:
+            continue
+        try:
+            o = opens[i] if i < len(opens) else None
+            h = highs[i] if i < len(highs) else None
+            l = lows[i] if i < len(lows) else None
+            c = closes[i] if i < len(closes) else None
+            v = volumes[i] if i < len(volumes) else 0.0
+            if c is None or c <= 0 or o is None or h is None or l is None:
+                continue
+            dt = datetime.fromtimestamp(int(ts), tz=timezone.utc).date()
+            bars_by_date[dt] = Bar(
                 date=dt,
-                open=_val("Open"),
-                high=_val("High"),
-                low=_val("Low"),
-                close=_val("Close"),
-                volume=_val("Volume"),
+                open=round(float(o), 2),
+                high=round(float(h), 2),
+                low=round(float(l), 2),
+                close=round(float(c), 2),
+                volume=round(float(v or 0.0), 0),
             )
-        )
+        except Exception:
+            continue
+
+    bars = [bars_by_date[k] for k in sorted(bars_by_date.keys())]
+    if not bars:
+        return bars
+
+    # Ensure latest bar matches realtime regularMarketPrice exactly
+    if fetch_live_ltp:
+        rmp = meta.get("regularMarketPrice")
+        if rmp is not None and float(rmp) > 0:
+            live_p = round(float(rmp), 2)
+            last = bars[-1]
+            bars[-1] = Bar(
+                date=last.date,
+                open=last.open,
+                high=max(last.high, live_p),
+                low=min(last.low, live_p),
+                close=live_p,
+                volume=last.volume,
+            )
     return bars
+
+
+def _fetch_with_retry(ticker: str, period: str = "10y", fetch_live_ltp: bool = True, retries: int = 2) -> list[Bar]:
+    for attempt in range(retries):
+        try:
+            bars = _fetch_yfinance_bars(ticker, period=period, fetch_live_ltp=fetch_live_ltp)
+            if bars:
+                return bars
+        except Exception:
+            if attempt == retries - 1:
+                return []
+    return []
 
 
 def _build_macro_snapshot(
     uni_cfg: dict[str, Any], cfg: dict[str, Any], demo: bool, today: date
-) -> tuple[dict[str, Any], dict[str, float]]:
+) -> tuple[dict[str, Any], dict[str, float], dict[str, list[Bar]]]:
+    from concurrent.futures import ThreadPoolExecutor
+
     ind_cfg = cfg["indicators"]
     global_rows: list[dict[str, Any]] = []
     india_rows: list[dict[str, Any]] = []
     sector_rows: list[dict[str, Any]] = []
     sector_pts_map: dict[str, float] = {}
+    index_bars_map: dict[str, list[Bar]] = {}
 
     if demo:
         for i, g in enumerate(uni_cfg["global_indices"]):
@@ -227,7 +293,9 @@ def _build_macro_snapshot(
             global_rows.append(
                 {
                     "name": g["name"],
+                    "ticker": g["ticker"],
                     "region": g["region"],
+                    "close": 0.0,
                     "pct_1w": pct_1w,
                     "above_ema20": above,
                     "favorable": favorable,
@@ -235,13 +303,14 @@ def _build_macro_snapshot(
             )
         for i, idx in enumerate(uni_cfg["indian_indices"]):
             is_vix = bool(idx.get("inverse", False))
-            close_v = 13.8 if is_vix else (24650 - i * 1800)
+            close_v = 13.8 if is_vix else (25109.0 - i * 1800)
             mtf_sum = "M:BEAR · W:NEUTRAL · D:BEAR" if is_vix else "M:BULL · W:BULL · D:BULL"
             rsi_s = "44 / 42 / 39" if is_vix else "66 / 62 / 59"
             health = 0.85 if is_vix else 0.82
             india_rows.append(
                 {
                     "name": idx["name"],
+                    "ticker": idx["ticker"],
                     "close": close_v,
                     "weight": idx["weight"],
                     "mtf_summary": mtf_sum,
@@ -274,6 +343,7 @@ def _build_macro_snapshot(
             sector_rows.append(
                 {
                     "sector": sec,
+                    "ticker": uni_cfg["sector_indices"].get(sec, ""),
                     "rs_1m_pct": rs_pct,
                     "mtf_summary": mtf_sum,
                     "points": pts,
@@ -281,71 +351,82 @@ def _build_macro_snapshot(
             )
             sector_pts_map[sec] = pts
     else:
+        tasks: list[tuple[str, str]] = []
         for g in uni_cfg["global_indices"]:
-            try:
-                bars = _fetch_yfinance_bars(g["ticker"], period="6mo")
-                if len(bars) >= 25:
-                    snap = analyze_mtf(bars, ind_cfg)["1D"]
-                    c5 = bars[-6].close if len(bars) >= 6 else bars[0].close
-                    pct_1w = (bars[-1].close - c5) / c5 * 100.0 if c5 else 0.0
-                    above = bool(snap["above_ema20"])
-                    favorable = (not above) if g["inverse"] else (above or pct_1w > 0)
-                    global_rows.append(
-                        {
-                            "name": g["name"],
-                            "region": g["region"],
-                            "pct_1w": round(pct_1w, 2),
-                            "above_ema20": above,
-                            "favorable": favorable,
-                        }
-                    )
-            except Exception:
-                continue
+            tasks.append((g["ticker"], "1y"))
+        for idx in uni_cfg["indian_indices"]:
+            tasks.append((idx["ticker"], "2y"))
+        for ticker in uni_cfg["sector_indices"].values():
+            tasks.append((ticker, "2y"))
+
+        def _dl(item: tuple[str, str]) -> tuple[str, list[Bar]]:
+            return item[0], _fetch_with_retry(item[0], period=item[1], fetch_live_ltp=True, retries=2)
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for tkr, brs in ex.map(_dl, tasks):
+                if brs:
+                    index_bars_map[tkr] = brs
+
+        for g in uni_cfg["global_indices"]:
+            bars = index_bars_map.get(g["ticker"], [])
+            if len(bars) >= 25:
+                snap = analyze_mtf(bars, ind_cfg)["1D"]
+                c5 = bars[-6].close if len(bars) >= 6 else bars[0].close
+                pct_1w = (bars[-1].close - c5) / c5 * 100.0 if c5 else 0.0
+                above = bool(snap["above_ema20"])
+                favorable = (not above) if g["inverse"] else (above or pct_1w > 0)
+                global_rows.append(
+                    {
+                        "name": g["name"],
+                        "ticker": g["ticker"],
+                        "region": g["region"],
+                        "close": round(bars[-1].close, 2),
+                        "pct_1w": round(pct_1w, 2),
+                        "above_ema20": above,
+                        "favorable": favorable,
+                    }
+                )
 
         nifty_1m_ret = 0.0
         for idx in uni_cfg["indian_indices"]:
-            try:
-                bars = _fetch_yfinance_bars(idx["ticker"], period="2y")
-                if len(bars) >= 30:
-                    mtf = analyze_mtf(bars, ind_cfg)
-                    d = mtf["1D"]
-                    if idx["ticker"] == "^NSEI" and len(bars) >= 22:
-                        nifty_1m_ret = (bars[-1].close - bars[-22].close) / bars[-22].close * 100.0
-                    if idx.get("inverse"):
-                        health = 0.9 if d["close"] < 15 else (0.6 if d["close"] < 19 else 0.2)
-                    else:
-                        bull_n = sum(1 for tf in ("1M", "1W", "1D") if mtf[tf]["above_ema20"])
-                        health = bull_n / 3.0
-                    india_rows.append(
-                        {
-                            "name": idx["name"],
-                            "close": d["close"],
-                            "weight": idx["weight"],
-                            "mtf_summary": mtf["summary_badge"],
-                            "rsi_mtf": mtf["rsi_mtf"],
-                            "health": health,
-                        }
-                    )
-            except Exception:
-                continue
+            bars = index_bars_map.get(idx["ticker"], [])
+            if len(bars) >= 30:
+                mtf = analyze_mtf(bars, ind_cfg)
+                d = mtf["1D"]
+                if idx["ticker"] == "^NSEI" and len(bars) >= 22:
+                    nifty_1m_ret = (bars[-1].close - bars[-22].close) / bars[-22].close * 100.0
+                if idx.get("inverse"):
+                    health = 0.9 if d["close"] < 15 else (0.6 if d["close"] < 19 else 0.2)
+                else:
+                    bull_n = sum(1 for tf in ("1M", "1W", "1D") if mtf[tf]["above_ema20"])
+                    health = bull_n / 3.0
+                india_rows.append(
+                    {
+                        "name": idx["name"],
+                        "ticker": idx["ticker"],
+                        "close": d["close"],
+                        "weight": idx["weight"],
+                        "mtf_summary": mtf["summary_badge"],
+                        "rsi_mtf": mtf["rsi_mtf"],
+                        "health": health,
+                    }
+                )
 
         raw_sectors: list[dict[str, Any]] = []
         for sec, ticker in uni_cfg["sector_indices"].items():
-            try:
-                bars = _fetch_yfinance_bars(ticker, period="2y")
-                if len(bars) >= 25:
-                    mtf = analyze_mtf(bars, ind_cfg)
-                    ret_1m = (bars[-1].close - bars[-22].close) / bars[-22].close * 100.0
-                    raw_sectors.append(
-                        {
-                            "sector": sec,
-                            "rs_1m_pct": round(ret_1m - nifty_1m_ret, 2),
-                            "mtf_summary": mtf["summary_badge"],
-                            "bull_tfs": sum(1 for tf in ("1M", "1W", "1D") if mtf[tf]["above_ema20"]),
-                        }
-                    )
-            except Exception:
-                continue
+            bars = index_bars_map.get(ticker, [])
+            if len(bars) >= 25:
+                mtf = analyze_mtf(bars, ind_cfg)
+                ret_1m = (bars[-1].close - bars[-22].close) / bars[-22].close * 100.0
+                raw_sectors.append(
+                    {
+                        "sector": sec,
+                        "ticker": ticker,
+                        "rs_1m_pct": round(ret_1m - nifty_1m_ret, 2),
+                        "mtf_summary": mtf["summary_badge"],
+                        "bull_tfs": sum(1 for tf in ("1M", "1W", "1D") if mtf[tf]["above_ema20"]),
+                    }
+                )
         raw_sectors.sort(key=lambda x: x["rs_1m_pct"], reverse=True)
         n_sec = max(len(raw_sectors), 1)
         for rank, s in enumerate(raw_sectors):
@@ -355,6 +436,7 @@ def _build_macro_snapshot(
             sector_rows.append(
                 {
                     "sector": s["sector"],
+                    "ticker": s["ticker"],
                     "rs_1m_pct": s["rs_1m_pct"],
                     "mtf_summary": s["mtf_summary"],
                     "points": pts,
@@ -369,7 +451,7 @@ def _build_macro_snapshot(
         "india_rows": india_rows,
         "sector_rows": sector_rows,
     }
-    return macro, sector_pts_map
+    return macro, sector_pts_map, index_bars_map
 
 
 def run_scan(
@@ -379,7 +461,10 @@ def run_scan(
     max_stocks: int | None = None,
     write_html: bool = False,
     output_dir: Path | None = None,
+    bars_sink: dict[str, list[Bar]] | None = None,
 ) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
     cfg = load_json(CONFIG_PATH)
     uni_cfg = load_json(UNIVERSE_PATH)
     today = date.today()
@@ -392,18 +477,22 @@ def run_scan(
         max_stocks=max_stocks,
     )
     if demo and not custom_symbols:
-        # Mark one demo symbol in F&O ban so all three color badges are demonstrated
         for s in stocks:
             if s["symbol"] == "TATASTEEL":
                 s["is_fno_ban"] = True
 
-    macro, sector_pts_map = _build_macro_snapshot(uni_cfg, cfg, demo=demo, today=today)
+    macro, sector_pts_map, index_bars_map = _build_macro_snapshot(
+        uni_cfg, cfg, demo=demo, today=today
+    )
+    if bars_sink is not None:
+        bars_sink.update(index_bars_map)
 
     st_breakout: list[dict[str, Any]] = []
     lt_breakout: list[dict[str, Any]] = []
     st_value: list[dict[str, Any]] = []
     lt_value: list[dict[str, Any]] = []
     cup_breakout: list[dict[str, Any]] = []
+    watchlist_rows: list[dict[str, Any]] = []
 
     demo_patterns = [
         "breakout_st",
@@ -420,6 +509,17 @@ def run_scan(
         "SUNPHARMA": {"pe_vs_sector_ratio": 0.98, "peg": 1.3, "roce_pct": 19.0, "roe_pct": 16.0, "debt_to_equity": 0.1, "eps_growth_3y_pct": 18.0, "sales_growth_3y_pct": 12.0},
         "BEL": {"pe_vs_sector_ratio": 1.05, "peg": 1.45, "roce_pct": 31.0, "roe_pct": 24.0, "debt_to_equity": 0.0, "eps_growth_3y_pct": 20.0, "sales_growth_3y_pct": 14.0},
     }
+
+    fetched_bars: dict[str, list[Bar]] = {}
+    if not demo:
+        def _dl_stock(st: dict[str, Any]) -> tuple[str, list[Bar]]:
+            sym = st["symbol"]
+            return sym, _fetch_with_retry(f"{sym}.NS", period="10y", fetch_live_ltp=True, retries=2)
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for sym, brs in ex.map(_dl_stock, stocks):
+                if brs:
+                    fetched_bars[sym] = brs
 
     min_price = float(cfg["universe"]["min_price_inr"])
     scanned = 0
@@ -440,15 +540,14 @@ def run_scan(
             news_pts = 8.0 if pat in ("breakout_st", "breakout_lt", "cup_5yr", "cup_2yr") else (7.0 if pat == "value_pullback" else 5.0)
             fundamentals = demo_fundamentals.get(sym)
         else:
-            try:
-                bars = _fetch_yfinance_bars(f"{sym}.NS", period="10y")
-            except Exception:
-                bars = []
-            news_pts = 5.0  # Neutral baseline until enriched by seasonality-news skill
+            bars = fetched_bars.get(sym, [])
+            news_pts = 5.0
             fundamentals = None
 
         if len(bars) < 60:
             continue
+        if bars_sink is not None:
+            bars_sink[sym] = bars
 
         mtf = analyze_mtf(bars, cfg["indicators"])
         d = mtf["1D"]
@@ -592,10 +691,10 @@ def main() -> int:
 
     if not args.demo:
         try:
-            import yfinance  # noqa: F401
+            import requests  # noqa: F401
         except ImportError:
             print(
-                "yfinance is not installed. Run `pip install -r requirements.txt` "
+                "requests is not installed. Run `pip install -r requirements.txt` "
                 "or pass `--demo` for an offline smoke scan.",
                 file=sys.stderr,
             )

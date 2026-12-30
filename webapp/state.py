@@ -1,12 +1,13 @@
-"""Thread-safe scan state store and OHLCV chart series builder for the web app."""
+"""Live-first thread-safe scan state store, OHLCV chart cache, and TradingView verifier."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import sys
 import threading
+import time
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,51 +17,142 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from indicators import (  # noqa: E402
     Bar,
+    analyze_mtf,
     bollinger_bands,
     ema,
     resample_bars,
     rsi_wilder,
 )
-from run_scan import _fetch_yfinance_bars, _generate_synthetic_bars, run_scan  # noqa: E402
-from universe import CONFIG_PATH, load_json  # noqa: E402
+from run_scan import _fetch_with_retry, _generate_synthetic_bars, run_scan  # noqa: E402
+from universe import CONFIG_PATH, UNIVERSE_PATH, load_json  # noqa: E402
+
+TV_INDEX_MAP = {
+    "^NSEI": "NSE:NIFTY",
+    "^BSESN": "BSE:SENSEX",
+    "^NSEBANK": "NSE:BANKNIFTY",
+    "^NSEMDCP50": "NSE:NIFTYMIDCAP50",
+    "^CRSLDX": "NSE:CNX500",
+    "NIFTY_MIDCAP_100.NS": "NSE:CNXMIDCAP",
+    "^CNXMID": "NSE:CNXMIDCAP",
+    "^CNXSC": "NSE:CNXSMALLCAP",
+    "^INDIAVIX": "NSE:INDIAVIX",
+    "^CNXIT": "NSE:CNXIT",
+    "^CNXAUTO": "NSE:CNXAUTO",
+    "^CNXPHARMA": "NSE:CNXPHARMA",
+    "^CNXFMCG": "NSE:CNXFMCG",
+    "^CNXMETAL": "NSE:CNXMETAL",
+    "^CNXENERGY": "NSE:CNXENERGY",
+    "^CNXREALTY": "NSE:CNXREALTY",
+    "^CNXINFRA": "NSE:CNXINFRA",
+    "^CNXPSUBANK": "NSE:CNXPSUBANK",
+    "^CNXMEDIA": "NSE:CNXMEDIA",
+    "^CNXFIN": "NSE:CNXFINANCE",
+    "^GSPC": "SP:SPX",
+    "^IXIC": "NASDAQ:IXIC",
+    "^DJI": "DJ:DJI",
+    "^N225": "INDEX:NKY",
+    "^HSI": "HSI:HSI",
+    "^GDAXI": "XETR:DAX",
+    "DX-Y.NYB": "TVC:DXY",
+    "^TNX": "TVC:US10Y",
+    "BZ=F": "TVC:UKOIL",
+}
+
+LIVE_TTL_SECONDS = 90.0
+VERIFY_FILE = ROOT / "reports" / "cup_verifications.json"
+
+
+def to_tradingview_symbol(symbol_or_ticker: str) -> str:
+    raw = symbol_or_ticker.strip().upper()
+    if raw in TV_INDEX_MAP:
+        return TV_INDEX_MAP[raw]
+    clean = raw.replace(".NS", "").replace("NSE:", "")
+    return f"NSE:{clean}"
+
+
+def is_index_ticker(symbol_or_ticker: str) -> bool:
+    raw = symbol_or_ticker.strip().upper()
+    return raw.startswith("^") or raw in TV_INDEX_MAP
+
+
+def to_yahoo_ticker(symbol_or_ticker: str) -> str:
+    raw = symbol_or_ticker.strip().upper()
+    if is_index_ticker(raw) or raw.endswith(".NS") or "=" in raw:
+        return raw
+    return f"{raw}.NS"
 
 
 class ScanStore:
-    """Holds the active scan report and cached per-symbol OHLCV histories."""
+    """Holds live scan report, 90s TTL OHLCV bar cache, and Cup TV verification flags."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.report: dict[str, Any] = {}
-        self.bars_cache: dict[str, list[Bar]] = {}
+        self.bars_cache: dict[str, tuple[float, list[Bar]]] = {}
         self.demo_patterns_map: dict[str, str] = {}
+        self.cup_verifications: dict[str, str] = {}
         self.last_error: str | None = None
         self.is_running: bool = False
+        self._load_verifications()
         self._bootstrap()
 
-    def _bootstrap(self) -> None:
-        # Load newest saved report if available; otherwise generate a fast demo scan
-        reports_dir = ROOT / "reports"
-        latest_json: Path | None = None
-        if reports_dir.exists():
-            candidates = sorted(reports_dir.glob("scan_*.json"), reverse=True)
-            if candidates:
-                latest_json = candidates[0]
-
-        if latest_json is not None:
+    def _load_verifications(self) -> None:
+        if VERIFY_FILE.exists():
             try:
-                data = json.loads(latest_json.read_text(encoding="utf-8"))
-                if "sections" in data and "cup_breakout" in data["sections"]:
-                    self.report = data
-                    self._seed_demo_pattern_map()
-                    return
+                data = json.loads(VERIFY_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.cup_verifications = {str(k).upper(): str(v) for k, v in data.items()}
+            except Exception:
+                self.cup_verifications = {}
+
+    def set_cup_verification(self, symbol: str, status: str) -> dict[str, str]:
+        sym = symbol.strip().upper()
+        norm_status = status if status in ("verified", "rejected", "pending") else "pending"
+        with self._lock:
+            self.cup_verifications[sym] = norm_status
+            try:
+                VERIFY_FILE.parent.mkdir(parents=True, exist_ok=True)
+                VERIFY_FILE.write_text(json.dumps(self.cup_verifications, indent=2), encoding="utf-8")
             except Exception:
                 pass
+            return {"symbol": sym, "status": norm_status}
 
+    def get_cup_status(self, symbol: str) -> str:
+        with self._lock:
+            return self.cup_verifications.get(symbol.strip().upper(), "pending")
+
+    def _bootstrap(self) -> None:
+        reports_dir = ROOT / "reports"
+        # Prefer newest saved live_yfinance report from today for instant boot
+        if reports_dir.exists():
+            live_candidates = sorted(
+                [p for p in reports_dir.glob("scan_*.json") if "_demo" not in p.name],
+                reverse=True,
+            )
+            for path in live_candidates[:3]:
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if (
+                        data.get("meta", {}).get("mode") == "live_yfinance"
+                        and "sections" in data
+                        and "cup_breakout" in data["sections"]
+                    ):
+                        self.report = data
+                        return
+                except Exception:
+                    continue
+
+        # Otherwise run a real live Yahoo Finance scan on the 40-stock seed universe
+        try:
+            self.execute_scan(mode="live", target_month=None, max_stocks=40)
+            return
+        except Exception as exc:
+            self.last_error = str(exc)
+
+        # Final fallback only if live network/yfinance is unavailable
         self.execute_scan(mode="demo", target_month=None)
 
     def _seed_demo_pattern_map(self) -> None:
-        from universe import UNIVERSE_PATH
-
         uni_cfg = load_json(UNIVERSE_PATH)
         demo_patterns = [
             "breakout_st",
@@ -95,6 +187,8 @@ class ScanStore:
                     copy = dict(r)
                     copy["section_key"] = key
                     copy["section_label"] = label
+                    if key == "cup_breakout":
+                        copy["tv_status"] = self.cup_verifications.get(r["symbol"].upper(), "pending")
                     rows.append(copy)
             return rows
 
@@ -104,7 +198,7 @@ class ScanStore:
 
     def execute_scan(
         self,
-        mode: str = "demo",
+        mode: str = "live",
         target_month: int | None = None,
         symbols: list[str] | None = None,
         max_stocks: int | None = None,
@@ -116,24 +210,35 @@ class ScanStore:
             is_demo = mode == "demo"
             if not is_demo:
                 try:
-                    import yfinance  # noqa: F401
+                    import requests  # noqa: F401
                 except ImportError as exc:
                     raise RuntimeError(
-                        "yfinance is not installed on this server. "
+                        "requests is not installed on this server. "
                         "Install requirements.txt or run Demo mode."
                     ) from exc
 
+            sink: dict[str, list[Bar]] = {}
             report = run_scan(
                 demo=is_demo,
                 custom_symbols=symbols,
                 target_month=target_month,
                 max_stocks=max_stocks,
                 write_html=True,
+                bars_sink=sink,
             )
+            if not is_demo and report["meta"]["stocks_scanned"] == 0:
+                raise RuntimeError(
+                    "Live Yahoo Finance scan returned 0 stocks (temporary network/DNS issue). Please retry."
+                )
+            report["meta"]["fetched_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            now = time.time()
             with self._lock:
                 self.report = report
                 self.bars_cache.clear()
-                self._seed_demo_pattern_map()
+                for k, v in sink.items():
+                    self.bars_cache[k.upper()] = (now, v)
+                if is_demo:
+                    self._seed_demo_pattern_map()
             return report
         except Exception as exc:
             with self._lock:
@@ -143,58 +248,91 @@ class ScanStore:
             with self._lock:
                 self.is_running = False
 
-    def get_symbol_bars(self, symbol: str) -> list[Bar]:
-        sym = symbol.strip().upper()
+    def get_symbol_bars(self, symbol_or_ticker: str, force_live: bool = False) -> tuple[list[Bar], str]:
+        """Return (bars, data_source) for any NSE stock OR index ticker."""
+        key = symbol_or_ticker.strip().upper()
+        now = time.time()
         with self._lock:
-            if sym in self.bars_cache:
-                return self.bars_cache[sym]
-            mode = self.report.get("meta", {}).get("mode", "demo_synthetic")
-            scan_date_str = self.report.get("meta", {}).get("scan_date")
-            target_month = self.report.get("meta", {}).get("target_month")
+            cached = self.bars_cache.get(key)
+            mode = self.report.get("meta", {}).get("mode", "live_yfinance")
+            if cached and (now - cached[0] <= LIVE_TTL_SECONDS) and not force_live:
+                return cached[1], ("demo_synthetic" if mode == "demo_synthetic" else "live_yfinance")
 
-        end_dt = date.fromisoformat(scan_date_str) if scan_date_str else date.today()
-        bars: list[Bar] = []
-        if mode == "live_yfinance":
-            try:
-                bars = _fetch_yfinance_bars(f"{sym}.NS", period="10y")
-            except Exception:
-                bars = []
+        # Always try real Yahoo Finance first for exact matching prices & candles!
+        yahoo_tkr = to_yahoo_ticker(key)
+        period = "2y" if is_index_ticker(key) else "10y"
+        bars = _fetch_with_retry(yahoo_tkr, period=period, fetch_live_ltp=True, retries=2)
+        if bars:
+            with self._lock:
+                self.bars_cache[key] = (now, bars)
+            return bars, "live_yfinance"
 
-        if not bars:
-            # Deterministic synthetic reconstruction for demo mode or offline chart preview
-            pat = self.demo_patterns_map.get(sym, "breakout_lt")
-            from universe import UNIVERSE_PATH
+        # If cache exists (even slightly stale), prefer real cached bars over synthetic!
+        if cached and cached[1]:
+            return cached[1], "live_cached"
 
+        # Last-resort demo fallback ONLY if report itself is demo_synthetic
+        if mode == "demo_synthetic":
+            self._seed_demo_pattern_map()
+            pat = self.demo_patterns_map.get(key, "breakout_lt")
             uni_cfg = load_json(UNIVERSE_PATH)
             idx = 0
             for i, s in enumerate(uni_cfg.get("seed_stocks", [])):
-                if s["symbol"].upper() == sym:
+                if s["symbol"].upper() == key:
                     idx = i
                     break
             bars = _generate_synthetic_bars(
                 pattern=pat,
                 seed=1000 + idx * 17,
                 base_price=220.0 + (idx % 12) * 145.0,
-                end_date=end_dt,
+                end_date=date.today(),
                 years=10,
-                boost_month=target_month if pat != "weak" else None,
             )
+            return bars, "demo_synthetic"
 
-        with self._lock:
-            self.bars_cache[sym] = bars
-        return bars
+        return [], "unavailable"
 
-    def get_chart_payload(self, symbol: str, timeframe: str = "1D") -> dict[str, Any]:
+    def build_live_index_profile(self, ticker: str, label: str | None = None) -> dict[str, Any]:
+        cfg = load_json(CONFIG_PATH)
+        bars, src = self.get_symbol_bars(ticker)
+        mtf = analyze_mtf(bars, cfg["indicators"]) if bars else {
+            "1M": {"trend": "N/A", "close": 0, "pct_change": 0},
+            "1W": {"trend": "N/A"},
+            "1D": {"trend": "N/A", "close": 0, "pct_change": 0},
+            "alignment": "N/A",
+            "rsi_mtf": "- / - / -",
+        }
+        return {
+            "ticker": ticker.upper(),
+            "label": label or ticker.upper(),
+            "tv_symbol": to_tradingview_symbol(ticker),
+            "data_source": src,
+            "mtf": mtf,
+        }
+
+    def get_chart_payload(self, symbol_or_ticker: str, timeframe: str = "1D") -> dict[str, Any]:
         cfg = load_json(CONFIG_PATH)
         ind_cfg = cfg["indicators"]
         tf = timeframe.upper()
         if tf not in ("1D", "1W", "1M"):
             tf = "1D"
 
-        daily_bars = self.get_symbol_bars(symbol)
+        key = symbol_or_ticker.strip().upper()
+        daily_bars, src = self.get_symbol_bars(key)
+        if not daily_bars:
+            return {
+                "symbol": key,
+                "tv_symbol": to_tradingview_symbol(key),
+                "timeframe": tf,
+                "mode": src,
+                "candles": [],
+                "trade": None,
+                "cup": None,
+                "error": f"Live market data temporarily unavailable for {key}.",
+            }
+
         bars = resample_bars(daily_bars, tf)
         closes = [b.close for b in bars]
-
         e20 = ema(closes, 20)
         e50 = ema(closes, 50)
         e200 = ema(closes, 200)
@@ -205,7 +343,6 @@ class ScanStore:
             float(ind_cfg.get("bb_std", 2.0)),
         )
 
-        # Keep clean window size for responsive canvas rendering
         limit = {"1D": 180, "1W": 140, "1M": 120}[tf]
         start = max(0, len(bars) - limit)
         candles = []
@@ -229,14 +366,17 @@ class ScanStore:
                 }
             )
 
-        entries = self.find_symbol_entries(symbol)
+        entries = [] if is_index_ticker(key) else self.find_symbol_entries(key)
         trade = entries[0]["trade"] if entries else None
         cup = next((e["cup"] for e in entries if e.get("cup")), None)
 
         return {
-            "symbol": symbol.upper(),
+            "symbol": key,
+            "tv_symbol": to_tradingview_symbol(key),
             "timeframe": tf,
-            "mode": self.report.get("meta", {}).get("mode", "demo_synthetic"),
+            "mode": src,
+            "last_price": round(daily_bars[-1].close, 2),
+            "last_date": daily_bars[-1].date.isoformat(),
             "candles": candles,
             "trade": trade,
             "cup": cup,

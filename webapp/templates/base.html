@@ -42,7 +42,7 @@
       <div><strong>Month:</strong> {{ meta.target_month_name }} (10Y)</div>
       <div><strong>Scanned:</strong> {{ meta.stocks_scanned }} stocks</div>
       <div class="mode-pill {{ 'live' if meta.mode == 'live_yfinance' else 'demo' }}">
-        {{ 'LIVE YFINANCE' if meta.mode == 'live_yfinance' else 'DEMO SYNTHETIC' }}
+        {{ 'LIVE YAHOO FINANCE' if meta.mode == 'live_yfinance' else 'DEMO SYNTHETIC' }}
       </div>
       <div style="margin-top:8px;">Badges: 🔵 F&amp;O · 🟠 Cash · ⚠️ Ban</div>
     </div>
@@ -61,21 +61,25 @@
           {{ '🟢' if reg == 'BULLISH' else ('⚠️' if reg == 'CAUTION' else '🔴') }}
           {{ reg }} REGIME (Penalty −{{ macro.penalty_points | default(0) }})
         </span>
-        <button class="btn btn-primary" onclick="SF.openScanModal()">↻ Run Scan</button>
+        <button class="btn btn-primary" onclick="SF.openScanModal()">↻ Run Live Scan</button>
       </div>
     </header>
 
     <main class="content">
-      {% if meta.mode == 'demo_synthetic' %}
+      {% if meta.mode == 'live_yfinance' %}
+      <div class="banner-live">
+        <strong>Live Market Data Active:</strong> Real Yahoo Finance NSE quotes (<code>fast_info.lastPrice</code>) &amp; 10-year OHLCV histories for all stocks and indices as of <strong>{{ meta.scan_date }}</strong>. Source: <code>{{ meta.universe_source }}</code> · F&amp;O Ban: <code>{{ meta.fo_ban_source }}</code>.
+      </div>
+      {% else %}
       <div class="banner-warn">
-        <strong>Demo Mode Active:</strong> Showing deterministic 10-year synthetic OHLCV data so every chart, Cup Breakout, and MTF table can be previewed immediately. Click <strong>↻ Run Scan</strong> and select <em>Live (Yahoo Finance)</em> when online with <code>yfinance</code> installed.
+        <strong>Demo Fallback Active:</strong> Live Yahoo Finance feed could not be loaded on startup ({{ last_error or 'offline mode' }}). Showing synthetic preview prices — click <strong>↻ Run Live Scan</strong> to fetch live NSE prices.
       </div>
       {% endif %}
       {% block content %}{% endblock %}
     </main>
 
     <footer class="disclaimer">
-      Research &amp; screening dashboard only — not SEBI-registered investment advice. Verify live quotes, news, corporate actions, and NSE MWPL F&amp;O ban list before trading.
+      Research &amp; screening dashboard only — not SEBI-registered investment advice. Verify live exchange quotes, corporate actions, news, and NSE MWPL F&amp;O ban list before trading.
     </footer>
   </div>
 </div>
@@ -89,8 +93,8 @@
       <div class="field">
         <label>Data Mode</label>
         <select id="scanMode">
-          <option value="demo">Demo Synthetic (instant offline preview)</option>
-          <option value="live">Live Yahoo Finance + NSE F&amp;O/Ban feeds</option>
+          <option value="live" selected>Live Yahoo Finance + NSE F&amp;O/Ban feeds (Realtime LTP)</option>
+          <option value="demo">Demo Synthetic (offline preview only)</option>
         </select>
       </div>
       <div class="field">

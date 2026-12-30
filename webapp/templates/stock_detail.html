@@ -1,14 +1,24 @@
 {% extends "base.html" %}
-{% block title %}{{ symbol }} — Deep Dive{% endblock %}
-{% block page_heading %}{{ symbol }} <span class="badge {{ primary.badge.code }}" style="vertical-align:middle">{{ primary.badge.display }}</span>{% endblock %}
-{% block page_sub %}{{ primary.sector }} · Active in: {% for e in entries %}{{ e.section_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endblock %}
+{% block title %}{{ symbol }} — Live Chart & Deep Dive{% endblock %}
+{% block page_heading %}
+  {{ symbol }}
+  {% if not is_index %}<span class="badge {{ primary.badge.code }}" style="vertical-align:middle">{{ primary.badge.display }}</span>{% else %}<span class="pill bull" style="vertical-align:middle">LIVE INDEX / QUOTE</span>{% endif %}
+{% endblock %}
+{% block page_sub %}
+  {% if not is_index %}
+    {{ primary.sector }} · Active in: {% for e in entries %}{{ e.section_label }}{% if not loop.last %}, {% endif %}{% endfor %}
+  {% else %}
+    TradingView: {{ tv_symbol }} · Data Source: {{ index_profile.data_source }}
+  {% endif %}
+{% endblock %}
 
 {% block content %}
+{% if not is_index %}
 <div class="kpi-grid">
   <div class="kpi">
-    <div class="lbl">Close Price</div>
-    <div class="val">₹{{ "{:,.2f}".format(primary.mtf['1D'].close) }}</div>
-    <div class="sub {{ 'pos' if primary.mtf['1D'].pct_change >= 0 else 'neg' }}">{{ "%+.2f"|format(primary.mtf['1D'].pct_change) }}% (1D)</div>
+    <div class="lbl">Live Close Price</div>
+    <div class="val" id="livePriceVal">₹{{ "{:,.2f}".format(primary.mtf['1D'].close) }}</div>
+    <div class="sub {{ 'pos' if primary.mtf['1D'].pct_change >= 0 else 'neg' }}" id="livePriceSub">{{ "%+.2f"|format(primary.mtf['1D'].pct_change) }}% (1D)</div>
   </div>
   <div class="kpi">
     <div class="lbl">Conviction Score</div>
@@ -29,52 +39,79 @@
   <div class="kpi">
     <div class="lbl">Cup Breakout Base</div>
     <div class="val"><span class="yr-pill">{{ cup_entry.cup.breakout_label }}</span></div>
-    <div class="sub">Depth −{{ "%.0f"|format(cup_entry.cup.cup_depth_pct) }}% · Move ₹{{ "{:,.0f}".format(cup_entry.cup.measured_move_target) }}</div>
+    <div class="sub">{{ cup_entry.cup.shape_label }} ({{ cup_entry.cup.cup_shape_score }}/100) · Depth −{{ "%.0f"|format(cup_entry.cup.cup_depth_pct) }}%</div>
   </div>
   {% endif %}
 </div>
+{% else %}
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="lbl">Live Value</div>
+    <div class="val" id="livePriceVal">{{ "{:,.2f}".format(index_profile.mtf['1D'].close) }}</div>
+    <div class="sub {{ 'pos' if index_profile.mtf['1D'].pct_change >= 0 else 'neg' }}">{{ "%+.2f"|format(index_profile.mtf['1D'].pct_change) }}% (1D)</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">MTF Alignment</div>
+    <div class="val">{{ index_profile.mtf.alignment }}</div>
+    <div class="sub">RSI (M/W/D): {{ index_profile.mtf.rsi_mtf }}</div>
+  </div>
+  <div class="kpi">
+    <div class="lbl">TradingView Symbol</div>
+    <div class="val" style="font-size:17px">{{ tv_symbol }}</div>
+    <div class="sub"><a class="idx-link" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol={{ tv_symbol | urlencode }}">Open on TradingView ↗</a></div>
+  </div>
+</div>
+{% endif %}
 
-<div class="card">
+<div class="card" id="chartTabs">
   <div class="card-head">
-    <div>
-      <h2>Interactive Price, EMA 20/50/200, Bollinger Bands, Volume &amp; RSI(14)</h2>
-      <div class="muted">Hover candles for OHLCV · Dashed lines show Entry / SL / T1 / T2 {% if cup_entry %}· Purple line = Cup Rim{% endif %}</div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button class="tab-btn active" data-tab="paneCustom">Candlestick + EMA/BB/RSI</button>
+      <button class="tab-btn" data-tab="paneTV" data-callback="ensureTvLoaded">Live TradingView Chart ({{ tv_symbol }})</button>
+      <span class="tiny" id="chartMetaTag">Loading live quotes...</span>
     </div>
-    <div style="display:flex;gap:6px">
+    <div style="display:flex;gap:6px;align-items:center">
       <button class="fbtn active" data-tf="1D" onclick="loadChart('1D', this)">1D</button>
       <button class="fbtn" data-tf="1W" onclick="loadChart('1W', this)">1W</button>
       <button class="fbtn" data-tf="1M" onclick="loadChart('1M', this)">1M</button>
+      <a class="btn btn-sm btn-tv" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol={{ tv_symbol | urlencode }}">TradingView ↗</a>
     </div>
   </div>
-  <div class="card-body" style="position:relative">
-    <div id="tvTooltip" class="tv-tooltip"></div>
-    <canvas id="priceCanvas" class="tv-canvas"></canvas>
-    <div style="height:8px"></div>
-    <canvas id="rsiCanvas" class="tv-canvas"></canvas>
-    <div class="tiny" style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap">
-      <span><b style="color:#fbbf24">──</b> EMA 20</span>
-      <span><b style="color:#38bdf8">──</b> EMA 50</span>
-      <span><b style="color:#c084fc">──</b> EMA 200</span>
-      <span><b style="color:#60a5fa">░</b> Bollinger Bands (20,2)</span>
-      <span><b style="color:#4ade80">- -</b> T1/T2</span>
-      <span><b style="color:#f87171">- -</b> SL</span>
+  <div class="card-body">
+    <div class="tab-pane" id="paneCustom" style="position:relative">
+      <div id="tvTooltip" class="tv-tooltip"></div>
+      <canvas id="priceCanvas" class="tv-canvas"></canvas>
+      <div style="height:8px"></div>
+      <canvas id="rsiCanvas" class="tv-canvas"></canvas>
+      <div class="tiny" style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap">
+        <span><b style="color:#d97706">──</b> EMA 20</span>
+        <span><b style="color:#0284c7">──</b> EMA 50</span>
+        <span><b style="color:#7c3aed">──</b> EMA 200</span>
+        <span><b style="color:#2563eb">░</b> Bollinger Bands (20,2)</span>
+        <span><b style="color:#15803d">- -</b> T1/T2</span>
+        <span><b style="color:#b91c1c">- -</b> SL</span>
+      </div>
+    </div>
+    <div class="tab-pane" id="paneTV" style="display:none">
+      <div class="tv-embed-box" id="detailTvBox"></div>
     </div>
   </div>
 </div>
 
+{% set active_mtf = primary.mtf if not is_index else index_profile.mtf %}
 <div class="grid-2">
   <div class="card">
-    <div class="card-head"><h2>Multi-Timeframe Comparison (1M vs 1W vs 1D)</h2><span class="muted">{{ primary.mtf.alignment }}</span></div>
+    <div class="card-head"><h2>Multi-Timeframe Comparison (1M vs 1W vs 1D)</h2><span class="muted">{{ active_mtf.alignment }}</span></div>
     <div class="tbl-wrap">
       <table>
         <thead><tr><th>Indicator</th><th class="num">Monthly (1M)</th><th class="num">Weekly (1W)</th><th class="num">Daily (1D)</th></tr></thead>
         <tbody>
-          {% set m, w, d = primary.mtf['1M'], primary.mtf['1W'], primary.mtf['1D'] %}
+          {% set m, w, d = active_mtf['1M'], active_mtf['1W'], active_mtf['1D'] %}
           <tr><td>Trend</td><td class="num"><span class="pill {{ 'bull' if m.trend=='BULL' else ('bear' if m.trend=='BEAR' else 'neut') }}">{{ m.trend }}</span></td><td class="num"><span class="pill {{ 'bull' if w.trend=='BULL' else ('bear' if w.trend=='BEAR' else 'neut') }}">{{ w.trend }}</span></td><td class="num"><span class="pill {{ 'bull' if d.trend=='BULL' else ('bear' if d.trend=='BEAR' else 'neut') }}">{{ d.trend }}</span></td></tr>
           <tr><td>RSI (14)</td><td class="num mono">{{ m.rsi or '-' }}</td><td class="num mono">{{ w.rsi or '-' }}</td><td class="num mono">{{ d.rsi or '-' }} {{ '↗' if d.rsi_rising else '' }}</td></tr>
-          <tr><td>20 EMA</td><td class="num mono">₹{{ m.ema20 or '-' }} ({{ '↑' if m.above_ema20 else '↓' }})</td><td class="num mono">₹{{ w.ema20 or '-' }} ({{ '↑' if w.above_ema20 else '↓' }})</td><td class="num mono">₹{{ d.ema20 or '-' }} ({{ '↑' if d.above_ema20 else '↓' }})</td></tr>
-          <tr><td>50 EMA</td><td class="num mono">₹{{ m.ema50 or '-' }}</td><td class="num mono">₹{{ w.ema50 or '-' }}</td><td class="num mono">₹{{ d.ema50 or '-' }}</td></tr>
-          <tr><td>200 EMA</td><td class="num mono">₹{{ m.ema200 or '-' }}</td><td class="num mono">₹{{ w.ema200 or '-' }}</td><td class="num mono">₹{{ d.ema200 or '-' }}</td></tr>
+          <tr><td>20 EMA</td><td class="num mono">{{ m.ema20 or '-' }} ({{ '↑' if m.above_ema20 else '↓' }})</td><td class="num mono">{{ w.ema20 or '-' }} ({{ '↑' if w.above_ema20 else '↓' }})</td><td class="num mono">{{ d.ema20 or '-' }} ({{ '↑' if d.above_ema20 else '↓' }})</td></tr>
+          <tr><td>50 EMA</td><td class="num mono">{{ m.ema50 or '-' }}</td><td class="num mono">{{ w.ema50 or '-' }}</td><td class="num mono">{{ d.ema50 or '-' }}</td></tr>
+          <tr><td>200 EMA</td><td class="num mono">{{ m.ema200 or '-' }}</td><td class="num mono">{{ w.ema200 or '-' }}</td><td class="num mono">{{ d.ema200 or '-' }}</td></tr>
           <tr><td>Bollinger %B / Squeeze</td><td class="num mono">{{ m.bb_pct_b or '-' }} {{ '· SQZ' if m.bb_squeeze else '' }}</td><td class="num mono">{{ w.bb_pct_b or '-' }} {{ '· SQZ' if w.bb_squeeze else '' }}</td><td class="num mono">{{ d.bb_pct_b or '-' }} {{ '· SQZ' if d.bb_squeeze else '' }}</td></tr>
           <tr><td>ADX (14)</td><td class="num mono">{{ m.adx or '-' }}</td><td class="num mono">{{ w.adx or '-' }}</td><td class="num mono">{{ d.adx or '-' }} {{ '↗' if d.adx_rising else '' }}</td></tr>
           <tr><td>Volume Ratio</td><td class="num mono">{{ m.vol_ratio or '-' }}x</td><td class="num mono">{{ w.vol_ratio or '-' }}x</td><td class="num mono">{{ d.vol_ratio or '-' }}x</td></tr>
@@ -83,6 +120,7 @@
     </div>
   </div>
 
+  {% if not is_index %}
   <div class="card">
     <div class="card-head"><h2>100-Point Conviction Breakdown</h2><span class="muted">Technical-heavy rubric</span></div>
     <div class="card-body"><div class="chart-box sm"><canvas id="scoreBreakdownChart"></canvas></div>
@@ -91,8 +129,10 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 
+{% if not is_index %}
 <div class="card">
   <div class="card-head">
     <h2>10-Year Same-Month Seasonality — {{ primary.seasonality.month_name }}</h2>
@@ -100,12 +140,25 @@
   </div>
   <div class="card-body"><div class="chart-box sm"><canvas id="seasBarChart"></canvas></div></div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script>
+  SF.initTabs('chartTabs');
   const SYMBOL = {{ symbol | tojson }};
+  const TV_SYMBOL = {{ tv_symbol | tojson }};
+  const IS_INDEX = {{ is_index | tojson }};
   let lastPayload = null;
+  let tvLoaded = false;
+
+  window.ensureTvLoaded = function () {
+    if (!tvLoaded) {
+      tvLoaded = true;
+      SF.renderTradingViewWidget('detailTvBox', TV_SYMBOL, 'W');
+    }
+  };
+
   function loadChart(tf, btn) {
     if (btn) {
       document.querySelectorAll('[data-tf]').forEach(b => b.classList.remove('active'));
@@ -113,11 +166,25 @@
     }
     fetch(`/api/stock/${encodeURIComponent(SYMBOL)}/chart?tf=${tf}`)
       .then(r => r.json())
-      .then(data => { lastPayload = data; SF.renderStockCanvas(data); });
+      .then(data => {
+        lastPayload = data;
+        const metaTag = document.getElementById('chartMetaTag');
+        if (metaTag) {
+          metaTag.textContent = data.error
+            ? data.error
+            : `${data.mode} · ${data.timeframe} · Last: ${data.last_date} (${data.candles.length} bars)`;
+        }
+        if (data.last_price) {
+          const pv = document.getElementById('livePriceVal');
+          if (pv) pv.textContent = (IS_INDEX ? '' : '₹') + data.last_price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        SF.renderStockCanvas(data);
+      });
   }
   loadChart('1D');
   window.addEventListener('resize', () => { if (lastPayload) SF.renderStockCanvas(lastPayload); });
 
+  {% if not is_index %}
   const comps = {{ primary.score.components | tojson }};
   new Chart(document.getElementById('scoreBreakdownChart'), {
     type: 'bar',
@@ -125,7 +192,7 @@
       labels: ['Global (/5)', 'India (/10)', 'Sector (/15)', '10Y Seas (/10)', 'News (/10)', 'Setup (/50)'],
       datasets: [{
         data: [comps.global, comps.india, comps.sector, comps.seasonality_10y, comps.news, comps.setup],
-        backgroundColor: ['#60a5fa', '#38bdf8', '#a855f7', '#fbbf24', '#34d399', '#22c55e'],
+        backgroundColor: ['#2563eb', '#0284c7', '#7c3aed', '#d97706', '#059669', '#16a34a'],
         borderRadius: 6
       }]
     },
@@ -134,8 +201,8 @@
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { min: 0, max: 50, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } },
-        y: { ticks: { color: '#e2e8f0' }, grid: { display: false } }
+        x: { min: 0, max: 50, ticks: { color: '#475569' }, grid: { color: '#e2e8f0' } },
+        y: { ticks: { color: '#0f172a' }, grid: { display: false } }
       }
     }
   });
@@ -148,7 +215,7 @@
       datasets: [{
         label: '{{ primary.seasonality.month_name }} Return (%)',
         data: yrData.map(y => y.return_pct),
-        backgroundColor: yrData.map(y => y.return_pct >= 0 ? 'rgba(34,197,94,0.78)' : 'rgba(239,68,68,0.75)'),
+        backgroundColor: yrData.map(y => y.return_pct >= 0 ? 'rgba(22,163,74,0.82)' : 'rgba(220,38,38,0.78)'),
         borderRadius: 5
       }]
     },
@@ -156,10 +223,11 @@
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { ticks: { color: '#cbd5e1' }, grid: { display: false } },
-        y: { ticks: { color: '#94a3b8', callback: v => v + '%' }, grid: { color: '#1e2d4f' } }
+        x: { ticks: { color: '#334155' }, grid: { display: false } },
+        y: { ticks: { color: '#475569', callback: v => v + '%' }, grid: { color: '#e2e8f0' } }
       }
     }
   });
+  {% endif %}
 </script>
 {% endblock %}

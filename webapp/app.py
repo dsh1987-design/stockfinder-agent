@@ -1,4 +1,4 @@
-"""Multi-page FastAPI web dashboard for stockfinder-agent."""
+"""Multi-page FastAPI web dashboard for stockfinder-agent (Light Theme + Live Realtime Quotes + TradingView Verify)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from webapp.state import ROOT, store
+from webapp.state import ROOT, is_index_ticker, store, to_tradingview_symbol
 
 WEBAPP_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = WEBAPP_DIR / "templates"
@@ -24,8 +25,8 @@ STATIC_DIR = WEBAPP_DIR / "static"
 
 app = FastAPI(
     title="stockfinder-agent Dashboard",
-    description="Multi-page Indian equity scanner dashboard (Breakout, Value Buy, Cup Breakout >= 1Y)",
-    version="1.0.0",
+    description="Light-theme multi-page NSE equity scanner with live Yahoo Finance quotes & TradingView cup verification",
+    version="2.0.0",
 )
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -61,12 +62,14 @@ def _summary_counts(report: dict[str, Any]) -> dict[str, int]:
     for k in ("short_term_breakout", "long_term_breakout", "short_term_value_buy", "long_term_value_buy", "cup_breakout"):
         all_rows.extend(secs.get(k, []))
     unique_syms = {r["symbol"]: r["badge"]["code"] for r in all_rows}
+    cup_rows = secs.get("cup_breakout", [])
     return {
         "st_bo": len(secs.get("short_term_breakout", [])),
         "lt_bo": len(secs.get("long_term_breakout", [])),
         "st_vb": len(secs.get("short_term_value_buy", [])),
         "lt_vb": len(secs.get("long_term_value_buy", [])),
-        "cup": len(secs.get("cup_breakout", [])),
+        "cup": len(cup_rows),
+        "cup_verified": sum(1 for r in cup_rows if store.get_cup_status(r["symbol"]) == "verified"),
         "unique_picks": len(unique_syms),
         "fno_count": sum(1 for v in unique_syms.values() if v == "fno"),
         "cash_count": sum(1 for v in unique_syms.values() if v == "cash"),
@@ -74,15 +77,27 @@ def _summary_counts(report: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def _enrich_cups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for r in rows:
+        copy = dict(r)
+        copy["tv_status"] = store.get_cup_status(r["symbol"])
+        copy["tv_symbol"] = to_tradingview_symbol(r["symbol"])
+        out.append(copy)
+    return out
+
+
 def _base_ctx(request: Request, active_page: str) -> dict[str, Any]:
     report = store.get_report()
+    secs = dict(report.get("sections", {}))
+    secs["cup_breakout"] = _enrich_cups(secs.get("cup_breakout", []))
     return {
         "request": request,
         "active_page": active_page,
         "report": report,
         "meta": report.get("meta", {}),
         "macro": report.get("macro", {}),
-        "sections": report.get("sections", {}),
+        "sections": secs,
         "counts": _summary_counts(report),
         "months": [(m, calendar.month_name[m]) for m in range(1, 13)],
         "is_running": store.is_running,
@@ -126,14 +141,37 @@ def page_insights(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "insights.html", _base_ctx(request, "insights"))
 
 
-@app.get("/stock/{symbol}", response_class=HTMLResponse)
+@app.get("/stock/{symbol:path}", response_class=HTMLResponse)
 def page_stock_detail(request: Request, symbol: str) -> HTMLResponse:
-    sym = symbol.strip().upper()
-    entries = store.find_symbol_entries(sym)
-    if not entries:
-        raise HTTPException(status_code=404, detail=f"Symbol '{sym}' not found in current scan results.")
+    raw = unquote(symbol).strip().upper()
     ctx = _base_ctx(request, "stock_detail")
-    ctx["symbol"] = sym
+    if is_index_ticker(raw):
+        prof = store.build_live_index_profile(raw)
+        ctx["is_index"] = True
+        ctx["symbol"] = raw
+        ctx["tv_symbol"] = prof["tv_symbol"]
+        ctx["index_profile"] = prof
+        ctx["entries"] = []
+        ctx["primary"] = None
+        ctx["cup_entry"] = None
+        return templates.TemplateResponse(request, "stock_detail.html", ctx)
+
+    entries = store.find_symbol_entries(raw)
+    if not entries:
+        # Still allow live deep-dive for ANY arbitrary NSE stock symbol!
+        prof = store.build_live_index_profile(raw, label=raw)
+        ctx["is_index"] = True
+        ctx["symbol"] = raw
+        ctx["tv_symbol"] = to_tradingview_symbol(raw)
+        ctx["index_profile"] = prof
+        ctx["entries"] = []
+        ctx["primary"] = None
+        ctx["cup_entry"] = None
+        return templates.TemplateResponse(request, "stock_detail.html", ctx)
+
+    ctx["is_index"] = False
+    ctx["symbol"] = raw
+    ctx["tv_symbol"] = to_tradingview_symbol(raw)
     ctx["entries"] = entries
     ctx["primary"] = entries[0]
     ctx["cup_entry"] = next((e for e in entries if e.get("cup")), None)
@@ -219,6 +257,9 @@ def api_insights() -> JSONResponse:
             "years": r["cup"]["years"],
             "label": r["cup"]["breakout_label"],
             "depth": r["cup"]["cup_depth_pct"],
+            "shape_score": r["cup"].get("cup_shape_score", 70),
+            "shape_label": r["cup"].get("shape_label", "Rounding Base"),
+            "tv_status": store.get_cup_status(r["symbol"]),
             "score": r["score"]["total_score"],
             "status": r["cup"]["status"],
             "badge": r["badge"]["code"],
@@ -239,13 +280,14 @@ def api_insights() -> JSONResponse:
     )
 
 
-@app.get("/api/stock/{symbol}/chart")
+@app.get("/api/stock/{symbol:path}/chart")
 def api_stock_chart(symbol: str, tf: str = Query("1D")) -> JSONResponse:
-    return JSONResponse(store.get_chart_payload(symbol, timeframe=tf))
+    raw = unquote(symbol).strip().upper()
+    return JSONResponse(store.get_chart_payload(raw, timeframe=tf))
 
 
 class ScanRequest(BaseModel):
-    mode: str = "demo"
+    mode: str = "live"
     month: int = 1
     symbols: str = ""
     max_stocks: int = 40
@@ -258,7 +300,7 @@ def api_run_scan(req: ScanRequest) -> JSONResponse:
     max_s = req.max_stocks if req.max_stocks > 0 else None
     try:
         report = store.execute_scan(
-            mode=req.mode if req.mode in ("demo", "live") else "demo",
+            mode=req.mode if req.mode in ("demo", "live") else "live",
             target_month=month,
             symbols=syms,
             max_stocks=max_s,
@@ -266,6 +308,16 @@ def api_run_scan(req: ScanRequest) -> JSONResponse:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse({"ok": True, "meta": report["meta"], "counts": _summary_counts(report)})
+
+
+class CupVerifyRequest(BaseModel):
+    symbol: str
+    status: str
+
+
+@app.post("/api/cup/verify")
+def api_cup_verify(req: CupVerifyRequest) -> JSONResponse:
+    return JSONResponse(store.set_cup_verification(req.symbol, req.status))
 
 
 @app.get("/api/export/{section}.csv", response_class=PlainTextResponse)
@@ -299,7 +351,7 @@ def api_export_csv(section: str) -> PlainTextResponse:
         "Trail",
     ]
     if section == "cup_breakout":
-        header.extend(["Breakout_Years", "Breakout_Label", "Prev_Peak", "Prev_Peak_Date", "Cup_Depth_Pct", "Measured_Move"])
+        header.extend(["Breakout_Years", "Breakout_Label", "Shape_Label", "Shape_Score", "TV_Status", "Prev_Peak", "Prev_Peak_Date", "Cup_Depth_Pct", "Measured_Move", "TradingView_URL"])
     writer.writerow(header)
     for r in rows:
         m, w, d = r["mtf"]["1M"], r["mtf"]["1W"], r["mtf"]["1D"]
@@ -328,7 +380,18 @@ def api_export_csv(section: str) -> PlainTextResponse:
         ]
         if section == "cup_breakout":
             c = r["cup"]
-            out.extend([c["years"], c["breakout_label"], c["rim_price"], c["rim_date"], c["cup_depth_pct"], c["measured_move_target"]])
+            out.extend([
+                c["years"],
+                c["breakout_label"],
+                c.get("shape_label", ""),
+                c.get("cup_shape_score", ""),
+                store.get_cup_status(r["symbol"]),
+                c["rim_price"],
+                c["rim_date"],
+                c["cup_depth_pct"],
+                c["measured_move_target"],
+                f"https://www.tradingview.com/chart/?symbol=NSE%3A{r['symbol']}",
+            ])
         writer.writerow(out)
     return PlainTextResponse(
         buf.getvalue(),

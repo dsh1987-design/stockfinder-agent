@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Cup Breakout ≥ 1Y{% endblock %}
 {% block page_heading %}Multi-Year Cup Breakout Scanner (≥ 1 Year){% endblock %}
-{% block page_sub %}Strict minimum 1-year base · Exact breakout duration in years (e.g., 5 years, ATH) · Cup Measured Move targets{% endblock %}
+{% block page_sub %}Filtered for rounded U-shaped cup geometry (no sharp V-spikes) · Click "Verify TV" to visually inspect each chart in TradingView{% endblock %}
 
 {% block content %}
 <div class="grid-2">
@@ -15,7 +15,7 @@
   <div class="card">
     <div class="card-head">
       <h2>Cup Depth % vs Conviction Score</h2>
-      <span class="muted">Sweet spot: 20–55% depth</span>
+      <span class="muted">Ideal rounded base: 20–55% depth</span>
     </div>
     <div class="card-body"><div class="chart-box"><canvas id="cupScatterChart"></canvas></div></div>
   </div>
@@ -23,17 +23,23 @@
 
 <div class="card" id="cupRoot">
   <div class="card-head">
-    <h2>Qualified Cup Breakouts (≥ 1 Year Only)</h2>
+    <h2>Qualified Cup Breakouts (≥ 1 Year · Proper U-Shape Filter)</h2>
     <div style="display:flex;gap:8px;align-items:center">
       <a class="btn" href="/api/export/cup_breakout.csv">↓ Export Cup CSV</a>
     </div>
   </div>
   <div class="card-body" style="padding-bottom:6px">
     <div class="filters" style="margin-bottom:4px">
-      <input data-role="search" type="search" placeholder="Search symbol, sector, ATH..." />
+      <input data-role="search" type="search" placeholder="Search symbol, sector, ATH, shape..." />
       <select data-role="sector">
         <option value="all">All Sectors</option>
         {% for s in macro.sector_rows %}<option value="{{ s.sector }}">{{ s.sector }}</option>{% endfor %}
+      </select>
+      <select data-role="tvfilter">
+        <option value="all">All TV Status</option>
+        <option value="verified">✓ TV Verified</option>
+        <option value="pending">Pending Check</option>
+        <option value="rejected">✕ Rejected</option>
       </select>
       <button class="fbtn active" data-filter-badge="all">All</button>
       <button class="fbtn" data-filter-badge="fno">🔵 F&amp;O</button>
@@ -49,12 +55,12 @@
           <th class="sortable" data-sort="text">Symbol</th>
           <th class="sortable" data-sort="text">Sector</th>
           <th class="sortable" data-sort="num">Breakout (Years)</th>
-          <th class="sortable num" data-sort="num">Prev Peak</th>
-          <th class="sortable num" data-sort="num">Cup Depth</th>
+          <th class="sortable num" data-sort="num">Cup Shape</th>
+          <th class="sortable num" data-sort="num">Prev Peak / Depth</th>
           <th class="sortable num" data-sort="num">Price</th>
           <th>MTF (1M/1W/1D)</th>
-          <th>RSI (M/W/D)</th>
           <th class="sortable num" data-sort="num">Score</th>
+          <th>TradingView Verify</th>
           <th class="num">Cup Move</th>
           <th class="num">SL</th>
           <th>T1 / T2 / T3</th>
@@ -65,20 +71,23 @@
         {% set d = r.mtf['1D'] %}
         {% set c = r.cup %}
         {% set sc = r.score.total_score %}
-        <tr data-badge="{{ r.badge.code }}" data-sector="{{ r.sector }}">
+        {% set tvs = r.tv_status | default('pending') %}
+        <tr data-badge="{{ r.badge.code }}" data-sector="{{ r.sector }}" data-tv="{{ tvs }}" data-cup-sym="{{ r.symbol }}">
           <td><span class="badge {{ r.badge.code }}">{{ r.badge.display }}</span></td>
           <td class="sym"><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a><div class="tiny">{{ c.status }} · {{ "%+.1f"|format(c.pct_from_rim) }}% rim</div></td>
           <td>{{ r.sector }}</td>
           <td data-val="{{ c.years }}"><span class="yr-pill">{{ c.breakout_label }}</span><div class="tiny">Since {{ c.rim_date[:7] }}</div></td>
-          <td class="num" data-val="{{ c.rim_price }}">₹{{ "{:,.0f}".format(c.rim_price) }}</td>
-          <td class="num neg" data-val="{{ c.cup_depth_pct }}">−{{ "%.0f"|format(c.cup_depth_pct) }}%</td>
+          <td class="num" data-val="{{ c.cup_shape_score | default(0) }}">
+            <strong>{{ c.shape_label | default('Cup') }}</strong>
+            <div class="tiny">{{ c.cup_shape_score | default('-') }}/100 · W {{ c.bottom_width_pct | default('-') }}%</div>
+          </td>
+          <td class="num" data-val="{{ c.rim_price }}">₹{{ "{:,.0f}".format(c.rim_price) }}<div class="tiny neg">−{{ "%.0f"|format(c.cup_depth_pct) }}% depth</div></td>
           <td class="num" data-val="{{ d.close }}">₹{{ "{:,.2f}".format(d.close) }}</td>
           <td class="nowrap">
             {% for tf in ['1M','1W','1D'] %}{% set tr = r.mtf[tf].trend %}
             <span class="pill {{ 'bull' if tr == 'BULL' else ('bear' if tr == 'BEAR' else 'neut') }}">{{ tf }}:{{ tr[0] }}</span>
             {% endfor %}
           </td>
-          <td class="mono">{{ r.mtf.rsi_mtf }}</td>
           <td class="num" data-val="{{ sc }}">
             <div class="score-bar-wrap">
               <div class="score-top">
@@ -88,15 +97,40 @@
               <div class="mini-bar"><div style="width:{{ sc }}%"></div></div>
             </div>
           </td>
-          <td class="num" style="color:#d8b4fe;font-weight:700">₹{{ "{:,.0f}".format(c.measured_move_target) }}</td>
+          <td class="nowrap">
+            <span data-role="tv-pill" class="pill {{ 'tv-ok' if tvs=='verified' else ('tv-no' if tvs=='rejected' else 'tv-pend') }}">
+              {{ '✓ TV Verified' if tvs=='verified' else ('✕ Rejected' if tvs=='rejected' else 'Pending Check') }}
+            </span>
+            <div style="margin-top:4px;display:flex;gap:4px">
+              <button class="btn btn-sm btn-tv" onclick="SF.openTvVerifyModal('{{ r.symbol }}', '{{ c.breakout_label }}')">Verify TV</button>
+              <a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=NSE%3A{{ r.symbol }}">↗</a>
+            </div>
+          </td>
+          <td class="num" style="color:#6d28d9;font-weight:700">₹{{ "{:,.0f}".format(c.measured_move_target) }}</td>
           <td class="num sl">₹{{ "{:,.0f}".format(r.trade.sl) }}<div class="tiny">-{{ "%.1f"|format(r.trade.risk_pct) }}%</div></td>
           <td class="tgt nowrap">₹{{ "{:,.0f}".format(r.trade.t1) }} / ₹{{ "{:,.0f}".format(r.trade.t2) }} / ₹{{ "{:,.0f}".format(r.trade.t3) }}<div class="tiny">Trail: {{ r.trade.trail }}</div></td>
         </tr>
         {% else %}
-        <tr><td colspan="13" class="empty">No ≥ 1 year Cup Breakout candidates found.</td></tr>
+        <tr><td colspan="13" class="empty">No ≥ 1 year proper U-shaped Cup Breakout candidates found in this live scan.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+
+<!-- TradingView Verification Modal -->
+<div class="modal-backdrop" id="tvModal" onclick="if(event.target===this) SF.closeTvVerifyModal()">
+  <div class="modal modal-wide">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <h3 id="tvModalTitle" style="margin:0">TradingView Cup Verification</h3>
+      <a id="tvModalExt" class="btn btn-sm" target="_blank" rel="noopener" href="#">Open full TradingView chart ↗</a>
+    </div>
+    <div class="tv-embed-box" id="tvModalWidget"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="SF.closeTvVerifyModal()">Close</button>
+      <button class="btn" style="border-color:#fca5a5;color:#b91c1c;background:#fef2f2" onclick="SF.setCupVerification(document.getElementById('tvModal').dataset.symbol, 'rejected')">✕ Reject (Not a Proper Cup)</button>
+      <button class="btn btn-primary" style="background:#16a34a" onclick="SF.setCupVerification(document.getElementById('tvModal').dataset.symbol, 'verified')">✓ Mark TV Verified Cup</button>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -113,7 +147,7 @@
         datasets: [{
           label: 'Breakout Base (Years)',
           data: cups.map(c => c.years),
-          backgroundColor: cups.map(c => c.years >= 5 ? 'rgba(168,85,247,0.82)' : 'rgba(59,130,246,0.75)'),
+          backgroundColor: cups.map(c => c.years >= 5 ? 'rgba(124,58,237,0.82)' : 'rgba(37,99,235,0.78)'),
           borderRadius: 6
         }]
       },
@@ -122,8 +156,8 @@
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { color: '#94a3b8', callback: v => v + 'y' }, grid: { color: '#1e2d4f' } },
-          y: { ticks: { color: '#e2e8f0' }, grid: { display: false } }
+          x: { ticks: { color: '#475569', callback: v => v + 'y' }, grid: { color: '#e2e8f0' } },
+          y: { ticks: { color: '#0f172a' }, grid: { display: false } }
         }
       }
     });
@@ -133,8 +167,8 @@
       data: {
         datasets: [{
           label: 'Cup Candidates',
-          data: data.cup_chart.map(c => ({ x: c.depth, y: c.score, label: `${c.symbol} (${c.label})` })),
-          backgroundColor: data.cup_chart.map(c => c.status === 'BREAKOUT' ? 'rgba(34,197,94,0.85)' : 'rgba(245,158,11,0.85)'),
+          data: data.cup_chart.map(c => ({ x: c.depth, y: c.score, label: `${c.symbol} (${c.label} · ${c.shape_label})` })),
+          backgroundColor: data.cup_chart.map(c => c.tv_status === 'verified' ? 'rgba(22,163,74,0.9)' : (c.tv_status === 'rejected' ? 'rgba(220,38,38,0.8)' : 'rgba(124,58,237,0.8)')),
           pointRadius: 7
         }]
       },
@@ -143,14 +177,12 @@
         plugins: {
           legend: { display: false },
           tooltip: {
-            callbacks: {
-              label: ctx => `${ctx.raw.label} · Depth ${ctx.raw.x}% · Score ${ctx.raw.y}`
-            }
+            callbacks: { label: ctx => `${ctx.raw.label} · Depth ${ctx.raw.x}% · Score ${ctx.raw.y}` }
           }
         },
         scales: {
-          x: { title: { display: true, text: 'Cup Depth (%)', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } },
-          y: { title: { display: true, text: 'Conviction Score (/100)', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: '#1e2d4f' } }
+          x: { title: { display: true, text: 'Cup Depth (%)', color: '#475569' }, ticks: { color: '#475569' }, grid: { color: '#e2e8f0' } },
+          y: { title: { display: true, text: 'Conviction Score (/100)', color: '#475569' }, ticks: { color: '#475569' }, grid: { color: '#e2e8f0' } }
         }
       }
     });

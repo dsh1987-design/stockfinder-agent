@@ -69,10 +69,10 @@
             <td class="num mono pos" data-val="{{ m.rsi or 0 }}"><strong>{{ m.rsi or '-' }}</strong></td>
             <td class="num mono" data-val="{{ w.rsi or 0 }}">{{ w.rsi or '-' }}</td>
             <td class="num mono warn" data-val="{{ d.rsi or 0 }}">{{ d.rsi or '-' }} {{ '↗' if d.rsi_rising else '' }}</td>
-            <td class="tiny" style="max-width:210px;color:#cbd5e1">
+            <td class="tiny" style="max-width:210px;color:#334155">
               {% for t in r.tags[:4] %}<span class="pill tag" style="margin:1px">{{ t }}</span>{% endfor %}
             </td>
-            <td class="tiny" style="max-width:170px;color:#cbd5e1">{{ r.seasonality.summary }}</td>
+            <td class="tiny" style="max-width:170px;color:#334155">{{ r.seasonality.summary }}</td>
             <td class="num" data-val="{{ sc }}">
               <div class="score-bar-wrap">
                 <div class="score-top">

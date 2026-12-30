@@ -64,6 +64,21 @@ class TestWebApp(unittest.TestCase):
         csv_resp = self.client.get("/api/export/cup_breakout.csv")
         self.assertEqual(csv_resp.status_code, 200)
         self.assertIn("Breakout_Years", csv_resp.text)
+        self.assertIn("TradingView_URL", csv_resp.text)
+
+        # Verify index deep-dive chart route and TradingView symbol mapping
+        idx_page = self.client.get("/stock/%5ENSEI")
+        self.assertEqual(idx_page.status_code, 200)
+        self.assertIn("NSE:NIFTY", idx_page.text)
+
+        # Verify Cup TradingView status persistence endpoint
+        v_resp = self.client.post("/api/cup/verify", json={"symbol": sym, "status": "verified"})
+        self.assertEqual(v_resp.status_code, 200)
+        self.assertEqual(v_resp.json()["status"], "verified")
+
+        css_resp = self.client.get("/static/style.css")
+        self.assertEqual(css_resp.status_code, 200)
+        self.assertIn("#f4f7fb", css_resp.text)
 
     def test_run_demo_scan_endpoint(self) -> None:
         resp = self.client.post(

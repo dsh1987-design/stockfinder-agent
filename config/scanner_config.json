@@ -117,7 +117,11 @@
     "volume_ratio_min": 1.25,
     "require_above_ema20_weekly": true,
     "require_above_ema20_monthly": true,
-    "rsi_monthly_min": 55.0
+    "rsi_monthly_min": 55.0,
+    "require_proper_cup_shape": true,
+    "min_cup_shape_score": 70,
+    "require_near_major_high": true,
+    "max_pct_below_major_high": 12.0
   },
   "seasonality": {
     "lookback_years": 10,

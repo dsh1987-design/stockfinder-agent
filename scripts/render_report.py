@@ -318,67 +318,67 @@ def render_html(report: dict[str, Any]) -> str:
 <title>stockfinder-agent Report — {_esc(meta['scan_date'])}</title>
 <style>
   :root {{
-    --bg:#0b1020; --panel:#121a2f; --panel2:#18223d; --line:#243252;
-    --text:#e6edf7; --muted:#93a4c3; --pos:#22c55e; --neg:#ef4444; --warn:#f59e0b;
-    --fno:#3b82f6; --cash:#f97316;
+    --bg:#f4f7fb; --panel:#ffffff; --panel2:#f8fafc; --line:#e2e8f0;
+    --text:#0f172a; --muted:#64748b; --pos:#15803d; --neg:#b91c1c; --warn:#b45309;
+    --fno:#1d4ed8; --cash:#c2410c;
   }}
   * {{ box-sizing:border-box; }}
   body {{ margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:20px; }}
   .wrap {{ max-width:1440px; margin:0 auto; }}
   header {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:18px; }}
-  h1 {{ font-size:22px; margin:0; }}
-  h2 {{ font-size:16px; margin:0; }}
+  h1 {{ font-size:22px; margin:0; color:#0f172a; }}
+  h2 {{ font-size:16px; margin:0; color:#0f172a; }}
   .muted {{ color:var(--muted); font-weight:400; font-size:13px; }}
   .regime {{ padding:6px 14px; border-radius:999px; font-weight:700; font-size:13px; letter-spacing:.04em; }}
-  .regime.bull {{ background:rgba(34,197,94,.16); color:#4ade80; border:1px solid rgba(34,197,94,.4); }}
-  .regime.caut {{ background:rgba(245,158,11,.16); color:#fbbf24; border:1px solid rgba(245,158,11,.4); }}
-  .regime.bear {{ background:rgba(239,68,68,.16); color:#f87171; border:1px solid rgba(239,68,68,.4); }}
+  .regime.bull {{ background:#dcfce7; color:#15803d; border:1px solid #86efac; }}
+  .regime.caut {{ background:#fef3c7; color:#b45309; border:1px solid #fcd34d; }}
+  .regime.bear {{ background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; }}
   .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:16px; }}
   .kpi {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }}
   .kpi .lbl {{ color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.05em; }}
-  .kpi .val {{ font-size:20px; font-weight:700; margin-top:4px; }}
+  .kpi .val {{ font-size:20px; font-weight:700; margin-top:4px; color:#0f172a; }}
   .sec-grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:8px; margin-bottom:18px; }}
   .sec-card {{ background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }}
   .sec-name {{ font-weight:700; font-size:12px; }}
-  .sec-rs {{ font-size:12px; margin-top:2px; }}
+  .sec-rs {{ font-size:12px; margin-top:2px; font-weight:600; }}
   .sec-rs.pos {{ color:var(--pos); }} .sec-rs.neg {{ color:var(--neg); }}
   .sec-pts {{ color:var(--muted); font-size:11px; margin-top:2px; }}
   .filters {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:16px; }}
-  .filters input {{ background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:220px; }}
-  .fbtn {{ background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:999px; padding:6px 12px; cursor:pointer; font-size:12px; }}
-  .fbtn.active {{ background:var(--panel2); border-color:#60a5fa; }}
+  .filters input {{ background:var(--panel); color:var(--text); border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; min-width:220px; }}
+  .fbtn {{ background:var(--panel); color:#334155; border:1px solid #cbd5e1; border-radius:999px; padding:6px 12px; cursor:pointer; font-size:12px; }}
+  .fbtn.active {{ background:#eff6ff; border-color:#2563eb; color:#1d4ed8; font-weight:600; }}
   .card {{ background:var(--panel); border:1px solid var(--line); border-radius:12px; margin-bottom:18px; overflow:hidden; }}
   .card-head {{ display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel2); }}
   .count {{ font-size:12px; color:var(--muted); }}
   .tbl-wrap {{ overflow-x:auto; }}
   table {{ width:100%; border-collapse:collapse; font-size:13px; }}
   th, td {{ padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }}
-  th {{ font-size:11px; text-transform:uppercase; color:var(--muted); letter-spacing:.04em; background:#0f172a; }}
+  th {{ font-size:11px; text-transform:uppercase; color:#475569; letter-spacing:.04em; background:#f8fafc; }}
   td.num, th.num {{ text-align:right; }}
-  td.sym {{ font-weight:700; color:#f8fafc; }}
+  td.sym {{ font-weight:700; color:#1d4ed8; }}
   td.mono {{ font-family:ui-monospace,SFMono-Regular,monospace; font-size:12px; white-space:nowrap; }}
-  td.small {{ font-size:12px; color:#cbd5e1; max-width:210px; }}
+  td.small {{ font-size:12px; color:#334155; max-width:210px; }}
   td.nowrap {{ white-space:nowrap; }}
-  td.sl {{ color:#fca5a5; }} td.tgt {{ color:#86efac; }}
+  td.sl {{ color:#b91c1c; }} td.tgt {{ color:#15803d; }}
   .tiny {{ font-size:10px; color:var(--muted); }}
   .pill {{ display:inline-block; padding:2px 5px; border-radius:4px; font-size:10px; font-weight:700; }}
-  .pill.bull {{ background:rgba(34,197,94,.2); color:#4ade80; }}
-  .pill.bear {{ background:rgba(239,68,68,.2); color:#f87171; }}
-  .pill.neut {{ background:rgba(148,163,184,.2); color:#cbd5e1; }}
+  .pill.bull {{ background:#dcfce7; color:#15803d; }}
+  .pill.bear {{ background:#fee2e2; color:#b91c1c; }}
+  .pill.neut {{ background:#f1f5f9; color:#475569; }}
   .badge {{ display:inline-block; padding:3px 7px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap; }}
-  .badge.fno {{ background:rgba(59,130,246,.18); color:#93c5fd; }}
-  .badge.cash {{ background:rgba(249,115,22,.18); color:#fdba74; }}
-  .badge.fno_ban {{ background:rgba(245,158,11,.22); color:#fcd34d; }}
-  .yr-pill {{ display:inline-block; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(168,85,247,.2); color:#d8b4fe; border:1px solid rgba(168,85,247,.4); }}
+  .badge.fno {{ background:#dbeafe; color:#1d4ed8; }}
+  .badge.cash {{ background:#ffedd5; color:#c2410c; }}
+  .badge.fno_ban {{ background:#fef3c7; color:#b45309; }}
+  .yr-pill {{ display:inline-block; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:700; background:#f3e8ff; color:#6d28d9; border:1px solid #d8b4fe; }}
   .nav-links {{ display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }}
-  .nav-links a {{ color:#cbd5e1; text-decoration:none; font-size:12px; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); }}
-  .nav-links a:hover {{ border-color:#60a5fa; color:#f8fafc; }}
+  .nav-links a {{ color:#334155; text-decoration:none; font-size:12px; padding:5px 10px; border-radius:8px; border:1px solid #cbd5e1; background:var(--panel); }}
+  .nav-links a:hover {{ border-color:#2563eb; color:#1d4ed8; }}
   .score-wrap {{ display:inline-flex; gap:6px; align-items:center; justify-content:flex-end; }}
   .score-num {{ font-weight:800; font-size:14px; }}
-  .score-wrap.hi .score-num {{ color:#4ade80; }}
-  .score-wrap.mid .score-num {{ color:#60a5fa; }}
-  .score-wrap.lo .score-num {{ color:#fbbf24; }}
-  .tier {{ font-size:10px; padding:2px 5px; border-radius:4px; background:var(--panel2); color:var(--text); }}
+  .score-wrap.hi .score-num {{ color:#15803d; }}
+  .score-wrap.mid .score-num {{ color:#1d4ed8; }}
+  .score-wrap.lo .score-num {{ color:#b45309; }}
+  .tier {{ font-size:10px; padding:2px 5px; border-radius:4px; background:#f1f5f9; color:#334155; }}
   .empty {{ text-align:center; color:var(--muted); padding:20px; }}
   footer {{ color:var(--muted); font-size:11px; text-align:center; margin-top:16px; }}
 </style>

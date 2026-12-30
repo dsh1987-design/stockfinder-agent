@@ -493,6 +493,17 @@ def detect_cup_breakout(
     history = norm[:-recent_bars]
     ceiling = last.close * (1.0 + rim_tol)
 
+    # Guard: Reject bear-market recoveries far below a major multi-year peak (e.g. -40% to -56% below ATH)
+    max_below_major_high = float(cfg.get("max_pct_below_major_high", 12.0))
+    major_high = max(b.high for b in history)
+    pct_below_major = ((major_high - last.close) / major_high * 100.0) if major_high > 0 else 0.0
+    if cfg.get("require_near_major_high", True) and pct_below_major > max_below_major_high:
+        return {
+            "cup_found": False,
+            "reason": "far_below_major_high",
+            "pct_below_major_high": round(pct_below_major, 1),
+        }
+
     # Walk backward to find the most recent bar strictly higher than current close (with tolerance)
     first_higher_idx = -1
     for i in range(len(history) - 1, -1, -1):
@@ -522,12 +533,14 @@ def detect_cup_breakout(
 
     # Measure cup bottom between prior peak and the recent breakout surge
     cup_slice = norm[rim_abs_idx : len(norm) - recent_bars + 1]
-    if len(cup_slice) < 20:
+    if len(cup_slice) < 40:
         return {"cup_found": False, "reason": "base_too_short"}
 
-    cup_low_bar = min(cup_slice, key=lambda b: b.low)
+    cup_low_rel = min(range(len(cup_slice)), key=lambda idx: cup_slice[idx].low)
+    cup_low_bar = cup_slice[cup_low_rel]
     cup_low = cup_low_bar.low
-    cup_depth_pct = ((rim_price - cup_low) / rim_price * 100.0) if rim_price > 0 else 0.0
+    cup_depth = rim_price - cup_low
+    cup_depth_pct = (cup_depth / rim_price * 100.0) if rim_price > 0 else 0.0
     if not (min_depth <= cup_depth_pct <= max_depth):
         return {
             "cup_found": False,
@@ -542,6 +555,74 @@ def detect_cup_breakout(
             "reason": "outside_rim_zone",
             "pct_from_rim": round(pct_from_rim, 2),
         }
+
+    # --- Proper U-shaped Cup Geometry Checks (reject sharp V-spikes & chop) ---
+    cup_len = len(cup_slice)
+    bottom_pos_ratio = cup_low_rel / max(1, cup_len - 1)  # ideal U-cup: 0.20..0.80
+    lower_zone_ceiling = cup_low + cup_depth * 0.45
+    upper_zone_floor = cup_low + cup_depth * 0.85
+
+    # 1) Rounded bottom width: % of cup bars spending time in lower 45% (reject tiny V-bottom)
+    bottom_bars = sum(1 for b in cup_slice if b.close <= lower_zone_ceiling)
+    bottom_width_pct = bottom_bars / cup_len * 100.0
+
+    # 2) Clean interior: count premature tests of the upper rim during the middle 60% of the cup
+    mid_start = int(cup_len * 0.20)
+    mid_end = int(cup_len * 0.80)
+    mid_slice = cup_slice[mid_start:mid_end]
+    mid_high_hits = sum(1 for b in mid_slice if b.close >= upper_zone_floor)
+    mid_chop_pct = (mid_high_hits / len(mid_slice) * 100.0) if mid_slice else 0.0
+
+    # 3) Right-side curvature: average close in final 20% of cup should be rising vs middle
+    q_mid = cup_slice[max(0, cup_low_rel - 5) : min(cup_len, cup_low_rel + max(10, cup_len // 10))]
+    q_right = cup_slice[int(cup_len * 0.80) :]
+    mid_avg = sum(b.close for b in q_mid) / len(q_mid) if q_mid else cup_low
+    right_avg = sum(b.close for b in q_right) / len(q_right) if q_right else last.close
+    right_recovery_ok = right_avg > mid_avg + cup_depth * 0.25
+
+    # 4) Reject extreme lopsided spikes where the low happens right next to the rim edge
+    balanced_bottom = 0.12 <= bottom_pos_ratio <= 0.88
+
+    # 5) Optional prior uptrend check (if enough bars exist before the left rim)
+    prior_uptrend_ok = True
+    pre_start = max(0, rim_abs_idx - 250)
+    if rim_abs_idx - pre_start >= 60:
+        pre_low = min(b.low for b in norm[pre_start:rim_abs_idx])
+        prior_uptrend_ok = (rim_price - pre_low) / max(pre_low, 1e-9) >= 0.10
+
+    # Compute 0-100 cup shape quality score
+    shape_score = 0
+    if bottom_width_pct >= 20.0:
+        shape_score += 30
+    elif bottom_width_pct >= 12.0:
+        shape_score += 18
+    if balanced_bottom:
+        shape_score += 20
+    if mid_chop_pct <= 10.0:
+        shape_score += 20
+    elif mid_chop_pct <= 22.0:
+        shape_score += 10
+    if right_recovery_ok:
+        shape_score += 20
+    if prior_uptrend_ok:
+        shape_score += 10
+
+    require_proper = bool(cfg.get("require_proper_cup_shape", True))
+    min_shape_score = int(cfg.get("min_cup_shape_score", 60))
+    if require_proper and (shape_score < min_shape_score or not balanced_bottom or bottom_width_pct < 10.0):
+        return {
+            "cup_found": False,
+            "reason": "not_proper_cup_shape",
+            "cup_shape_score": shape_score,
+            "bottom_width_pct": round(bottom_width_pct, 1),
+        }
+
+    if shape_score >= 85:
+        shape_label = "Proper U-Cup"
+    elif shape_score >= 70:
+        shape_label = "Rounding Base"
+    else:
+        shape_label = "Wide Cup"
 
     status = "BREAKOUT" if last.close >= rim_price else "NEAR RIM"
     measured_move = rim_price + (rim_price - cup_low)
@@ -560,5 +641,10 @@ def detect_cup_breakout(
         "cup_depth_pct": round(cup_depth_pct, 1),
         "pct_from_rim": round(pct_from_rim, 2),
         "measured_move_target": round(measured_move, 2),
+        "cup_shape_score": shape_score,
+        "shape_label": shape_label,
+        "bottom_width_pct": round(bottom_width_pct, 1),
+        "mid_chop_pct": round(mid_chop_pct, 1),
+        "prior_uptrend_ok": prior_uptrend_ok,
     }
 

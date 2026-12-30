@@ -11,10 +11,11 @@
     { "name": "Brent Crude", "ticker": "BZ=F", "region": "Commodity", "inverse": true }
   ],
   "indian_indices": [
-    { "name": "NIFTY 50", "ticker": "^NSEI", "weight": 0.45, "inverse": false },
-    { "name": "NIFTY Bank", "ticker": "^NSEBANK", "weight": 0.25, "inverse": false },
-    { "name": "NIFTY Midcap 100", "ticker": "^CNXMID", "weight": 0.15, "inverse": false },
-    { "name": "NIFTY Smallcap 100", "ticker": "^CNXSC", "weight": 0.05, "inverse": false },
+    { "name": "NIFTY 50", "ticker": "^NSEI", "weight": 0.40, "inverse": false },
+    { "name": "SENSEX", "ticker": "^BSESN", "weight": 0.15, "inverse": false },
+    { "name": "NIFTY Bank", "ticker": "^NSEBANK", "weight": 0.20, "inverse": false },
+    { "name": "NIFTY Midcap 50", "ticker": "^NSEMDCP50", "weight": 0.10, "inverse": false },
+    { "name": "NIFTY 500", "ticker": "^CRSLDX", "weight": 0.05, "inverse": false },
     { "name": "India VIX", "ticker": "^INDIAVIX", "weight": 0.10, "inverse": true }
   ],
   "sector_indices": {

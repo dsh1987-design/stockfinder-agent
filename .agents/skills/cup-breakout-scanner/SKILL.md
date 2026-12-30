@@ -36,7 +36,19 @@ Configured in [`config/scanner_config.json`](../../../config/scanner_config.json
    Bands(20, 2), 20/50/200 EMA, ADX(14), and Volume across **Monthly, Weekly, and Daily**.
    Multi-year cup breakouts score highest when **all 3 timeframes are bullish** and
    Monthly RSI ≥ 55.
-5. **Volume Confirmation**: Breakout volume `≥ 1.25×` 20-day average (higher score at `≥ 1.5×–2.0×`).
+5. **Rounded U-Shape Verification (Reject V-Spikes & Chop)**:
+   - Minimum `bottom_width_pct >= 10%` of bars in the lower 45% of cup depth.
+   - Balanced bottom position (`12%–88%` across the base), clean interior (`mid_chop_pct <= 22%`),
+     rising right side toward the rim, and minimum shape score `>= 60 / 100` (`Proper U-Cup` / `Rounding Base` / `Wide Cup`).
+6. **Mandatory TradingView Chart Verification Step**:
+   - After generating the candidate shortlist, open each stock on TradingView
+     (`https://www.tradingview.com/chart/?symbol=NSE:<SYMBOL>`, Monthly `1M` & Weekly `1W` view)
+     — either via the embedded **TradingView Verify** modal on `/cup-breakouts` or using the
+     browser subagent when running an agent scan — to visually confirm it is a **proper rounded cup**
+     before finalizing it as verified.
+   - Never fabricate a `Verified` status for charts that were not actually inspected; show
+     `TV Pending` vs `TV Verified` vs `TV Rejected`.
+7. **Volume Confirmation**: Breakout volume `≥ 1.25×` 20-day average (higher score at `≥ 1.5×–2.0×`).
 
 ## Setup Scoring Rubric (Max **50 / 100 Points**)
 
