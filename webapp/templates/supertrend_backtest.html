@@ -1,0 +1,449 @@
+{% extends "base.html" %}
+{% block title %}Supertrend Backtest (5Y){% endblock %}
+{% block page_heading %}Crypto &amp; Commodities Supertrend Backtest{% endblock %}
+{% block page_sub %}BTC/USD · ETH/USD · Natgas/USD · XAU/USD · ST(10,3) &amp; ST(10,4) · All 96 Combinations (1D 5Y · 1W 5Y · 4H 2Y · 1W+1D MTF){% endblock %}
+
+{% block content %}
+<div class="card" style="background:linear-gradient(135deg,#ffffff,#eff6ff);border-color:#bfdbfe">
+  <div class="card-body" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+    <div>
+      <strong style="color:#1e3a8a">Zero Look-Ahead Supertrend Crossover Study</strong>
+      <div class="tiny" style="color:#334155;margin-top:3px">
+        Starting Capital: <strong>$10,000</strong> · Generated: <strong id="btGenAt">{{ bt_meta.generated_at | default('-') }}</strong> ·
+        Bullish flip = Buy Long · Bearish flip = Exit / Sell Short (per mode) · Fees: 0.10% RT Crypto, 0.05% RT Commodities.
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn" href="/api/supertrend/export.csv">↓ Export All 96 CSV</a>
+      <button class="btn btn-primary" id="rerunBtBtn" onclick="rerunBacktest()">↻ Refresh Live 5Y Data</button>
+    </div>
+  </div>
+</div>
+
+<!-- 4 Asset Summary Cards -->
+<div class="kpi-grid" id="assetCards" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))"></div>
+
+<!-- Executive Best-Combo KPI Strip -->
+<div class="kpi-grid" id="execKpis"></div>
+
+<!-- Head-to-Head ST(10,3) vs ST(10,4) Comparison -->
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Head-to-Head: Supertrend(10,3) vs Supertrend(10,4)</h2>
+      <div class="muted">Compare Net Return %, CAGR %, Max Drawdown %, or Profit Factor across all 4 instruments</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="cmpTf" class="btn btn-sm" onchange="renderComparison()">
+        <option value="1D">1D (5 Years)</option>
+        <option value="1W" selected>1W (5 Years)</option>
+        <option value="4H">4H (2 Years)</option>
+        <option value="1W+1D">1W+1D MTF (5Y)</option>
+      </select>
+      <select id="cmpMode" class="btn btn-sm" onchange="renderComparison()">
+        <option value="sar" selected>Long + Short (SAR)</option>
+        <option value="long_only">Long Only</option>
+        <option value="short_only">Short Only</option>
+      </select>
+      <select id="cmpMetric" class="btn btn-sm" onchange="renderComparison()">
+        <option value="net_return_pct" selected>Net Return %</option>
+        <option value="cagr_pct">CAGR %</option>
+        <option value="max_dd_pct">Max Drawdown %</option>
+        <option value="profit_factor">Profit Factor</option>
+        <option value="sharpe">Sharpe Ratio</option>
+      </select>
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="chart-box"><canvas id="cmpBarChart"></canvas></div>
+  </div>
+</div>
+
+<!-- Master 96-Combination Comparison Matrix -->
+<div class="card" id="btMatrix">
+  <div class="card-head">
+    <h2>All 96 Strategy Combinations (Click Any Row for Full Deep-Dive)</h2>
+    <span class="muted">Sorted by Net Return % by default · Click headers to sort</span>
+  </div>
+  <div class="card-body" style="padding-bottom:6px">
+    <div class="filters" style="margin-bottom:4px">
+      <select id="fAsset" onchange="renderMatrix()">
+        <option value="all">All Assets</option>
+        <option value="BTCUSD">BTC/USD</option>
+        <option value="ETHUSD">ETH/USD</option>
+        <option value="NATGAS">Natgas/USD</option>
+        <option value="XAUUSD">XAU/USD</option>
+      </select>
+      <select id="fParams" onchange="renderMatrix()">
+        <option value="all">All Params</option>
+        <option value="ST(10,3)">ST(10,3)</option>
+        <option value="ST(10,4)">ST(10,4)</option>
+      </select>
+      <select id="fTf" onchange="renderMatrix()">
+        <option value="all">All Timeframes</option>
+        <option value="1D">1D (5Y)</option>
+        <option value="1W">1W (5Y)</option>
+        <option value="4H">4H (2Y)</option>
+        <option value="1W+1D">1W+1D MTF (5Y)</option>
+      </select>
+      <select id="fMode" onchange="renderMatrix()">
+        <option value="all">All Modes</option>
+        <option value="sar">Long + Short (SAR)</option>
+        <option value="long_only">Long Only</option>
+        <option value="short_only">Short Only</option>
+      </select>
+      <span class="tiny" id="matrixCount"></span>
+    </div>
+  </div>
+  <div class="tbl-wrap" style="max-height:430px;overflow:auto">
+    <table id="matrixTable">
+      <thead>
+        <tr>
+          <th>Asset</th>
+          <th>Params</th>
+          <th>TF</th>
+          <th>Mode</th>
+          <th>Signal</th>
+          <th class="sortable num" onclick="sortMatrix('net_return_pct')">Net %</th>
+          <th class="sortable num" onclick="sortMatrix('bh_return_pct')">B&amp;H %</th>
+          <th class="sortable num" onclick="sortMatrix('alpha_vs_bh_pct')">Alpha %</th>
+          <th class="sortable num" onclick="sortMatrix('cagr_pct')">CAGR %</th>
+          <th class="sortable num" onclick="sortMatrix('max_dd_pct')">Max DD %</th>
+          <th class="sortable num" onclick="sortMatrix('win_rate_pct')">Win %</th>
+          <th class="sortable num" onclick="sortMatrix('profit_factor')">PF</th>
+          <th class="sortable num" onclick="sortMatrix('sharpe')">Sharpe</th>
+          <th class="sortable num" onclick="sortMatrix('total_trades')">Trades</th>
+        </tr>
+      </thead>
+      <tbody id="matrixBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Selected Combination Deep-Dive Panel -->
+<div class="card" id="deepDiveCard">
+  <div class="card-head">
+    <div>
+      <h2 id="ddTitle">Selected Combination Deep-Dive</h2>
+      <div class="muted" id="ddSub">Pick any row above or use the selector</div>
+    </div>
+    <select id="comboSelect" class="btn btn-sm" style="max-width:360px" onchange="selectCombo(this.value)"></select>
+  </div>
+  <div class="card-body">
+    <div class="kpi-grid" id="ddKpis"></div>
+
+    <div class="grid-2">
+      <div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Equity Curve vs Buy &amp; Hold ($10,000 Start)</div>
+        <div class="chart-box"><canvas id="eqChart"></canvas></div>
+      </div>
+      <div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Underwater Drawdown Curve (%)</div>
+        <div class="chart-box"><canvas id="ddChart"></canvas></div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:8px">
+      <div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Daily Close + Supertrend Overlay (Last 180 Bars)</div>
+        <div class="chart-box"><canvas id="overlayChart"></canvas></div>
+      </div>
+      <div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Year-by-Year Return (%)</div>
+        <div class="chart-box"><canvas id="yearlyChart"></canvas></div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px">Monthly Mark-to-Market Returns Heatmap (%)</div>
+      <div class="tbl-wrap"><table id="monthlyHeatmap"></table></div>
+    </div>
+
+    <div style="margin-top:18px">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px">Trade-by-Trade Log (Most Recent 80 Trades)</div>
+      <div class="tbl-wrap" style="max-height:360px;overflow:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Side</th><th>Entry Date</th><th>Exit Date</th>
+              <th class="num">Entry</th><th class="num">Exit</th>
+              <th class="num">Gross %</th><th class="num">Net %</th><th class="num">PnL ($)</th>
+              <th class="num">Hold (d)</th><th>Reason</th><th class="num">Equity ($)</th>
+            </tr>
+          </thead>
+          <tbody id="tradeLogBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Disclosures -->
+<div class="card">
+  <div class="card-head"><h2>Methodology &amp; Disclosures</h2></div>
+  <div class="card-body">
+    <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#334155;line-height:1.7">
+      <li><strong>Zero Look-Ahead:</strong> Supertrend(period=10, multiplier=3 &amp; 4) uses Wilder's ATR and standard monotonic band ratcheting evaluated strictly on completed bar closes.</li>
+      <li><strong>MTF `1W+1D` Combo:</strong> Each daily crossover reads only the <em>prior completed week's</em> Supertrend direction to avoid intra-week look-ahead bias.</li>
+      <li><strong>Data Sources:</strong> Yahoo Finance v8 Chart API — <code>BTC-USD</code>, <code>ETH-USD</code>, <code>NG=F</code> (Natgas Futures), and <code>GC=F</code> (COMEX Gold Futures proxy since Yahoo returns 404 for spot <code>XAUUSD=X</code>).</li>
+      <li><strong>Time Windows:</strong> <code>1D</code>, <code>1W</code>, and <code>1W+1D</code> span the full <strong>5 years</strong>; <code>4H</code> is resampled from Yahoo's maximum ~2-year (730d) hourly archive.</li>
+      <li><strong>Cost Model:</strong> Crypto fees modeled at <strong>0.10% round-trip</strong> (0.05%/side); Commodities at <strong>0.05% round-trip</strong> (0.025%/side). Live slippage and futures roll costs may vary.</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let BT = null;
+let sortKey = 'net_return_pct';
+let sortAsc = false;
+let charts = {};
+
+function destroyChart(key) {
+  if (charts[key]) { charts[key].destroy(); delete charts[key]; }
+}
+function fmtPct(v) { return (v >= 0 ? '+' : '') + Number(v).toFixed(1) + '%'; }
+function fmtUsd(v) { return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
+function fmtPrice(v) { return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: v < 10 ? 3 : 2, maximumFractionDigits: v < 10 ? 3 : 2 }); }
+
+async function loadBacktest() {
+  const res = await fetch('/api/supertrend');
+  BT = await res.json();
+  document.getElementById('btGenAt').textContent = BT.meta.generated_at;
+  renderAssets();
+  renderExecKpis();
+  renderComparison();
+  populateSelect();
+  renderMatrix();
+  if (BT.results.length) selectCombo(BT.results[0].id);
+}
+
+async function rerunBacktest() {
+  const btn = document.getElementById('rerunBtBtn');
+  btn.disabled = true; btn.textContent = 'Running 96 combos...';
+  try {
+    const res = await fetch('/api/supertrend/run', { method: 'POST' });
+    if (!res.ok) throw new Error('Backtest failed');
+    await loadBacktest();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '↻ Refresh Live 5Y Data';
+  }
+}
+
+function renderAssets() {
+  const wrap = document.getElementById('assetCards');
+  wrap.innerHTML = BT.assets.map(a => {
+    const d103 = BT.results.find(r => r.asset_id === a.id && r.timeframe === '1D' && r.params === 'ST(10,3)' && r.mode === 'sar');
+    const d104 = BT.results.find(r => r.asset_id === a.id && r.timeframe === '1D' && r.params === 'ST(10,4)' && r.mode === 'sar');
+    const pill = s => s === 'BULLISH' ? '<span class="pill bull">BULL</span>' : '<span class="pill bear">BEAR</span>';
+    return `<div class="kpi">
+      <div class="lbl">${a.label} · ${a.asset_class} (${a.ticker})</div>
+      <div class="val" style="font-size:20px">${fmtPrice(a.last_price)}</div>
+      <div class="sub">${a.daily_bars}d / ${a.four_h_bars}×4h bars · RT fee ${a.fee_rt_pct}%</div>
+      <div style="margin-top:6px;display:flex;gap:8px;font-size:11px">
+        <span>1D (10,3): ${pill(d103?.current_signal)}</span>
+        <span>1D (10,4): ${pill(d104?.current_signal)}</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderExecKpis() {
+  const all = BT.results;
+  const best = all[0];
+  const bestCagr = [...all].sort((a,b) => b.cagr_pct - a.cagr_pct)[0];
+  const bestSharpe = [...all].sort((a,b) => b.sharpe - a.sharpe)[0];
+  const lowDd = [...all].filter(r => r.net_return_pct > 0).sort((a,b) => b.max_dd_pct - a.max_dd_pct)[0] || all[0];
+  const profitable = all.filter(r => r.net_return_pct > 0).length;
+  document.getElementById('execKpis').innerHTML = `
+    <div class="kpi"><div class="lbl">Best Overall Net %</div><div class="val pos">${fmtPct(best.net_return_pct)}</div><div class="sub">${best.asset_label} ${best.params} ${best.timeframe} ${best.mode}</div></div>
+    <div class="kpi"><div class="lbl">Highest CAGR</div><div class="val pos">${fmtPct(bestCagr.cagr_pct)}</div><div class="sub">${bestCagr.asset_label} ${bestCagr.params} ${bestCagr.timeframe}</div></div>
+    <div class="kpi"><div class="lbl">Best Sharpe Ratio</div><div class="val" style="color:#1d4ed8">${bestSharpe.sharpe.toFixed(2)}</div><div class="sub">${bestSharpe.asset_label} ${bestSharpe.params} ${bestSharpe.timeframe}</div></div>
+    <div class="kpi"><div class="lbl">Lowest DD (Profitable)</div><div class="val warn">${best.total_trades ? lowDd.max_dd_pct.toFixed(1) + '%' : '-'}</div><div class="sub">${lowDd.asset_label} ${lowDd.params} ${lowDd.timeframe}</div></div>
+    <div class="kpi"><div class="lbl">Profitable Combos</div><div class="val">${profitable} / ${all.length}</div><div class="sub">${((profitable/all.length)*100).toFixed(0)}% positive after fees</div></div>
+  `;
+}
+
+function renderComparison() {
+  const tf = document.getElementById('cmpTf').value;
+  const mode = document.getElementById('cmpMode').value;
+  const metric = document.getElementById('cmpMetric').value;
+  const labels = BT.assets.map(a => a.label);
+  const v103 = BT.assets.map(a => (BT.results.find(r => r.asset_id === a.id && r.timeframe === tf && r.mode === mode && r.params === 'ST(10,3)') || {})[metric] ?? 0);
+  const v104 = BT.assets.map(a => (BT.results.find(r => r.asset_id === a.id && r.timeframe === tf && r.mode === mode && r.params === 'ST(10,4)') || {})[metric] ?? 0);
+  destroyChart('cmp');
+  charts.cmp = new Chart(document.getElementById('cmpBarChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Supertrend (10,3)', data: v103, backgroundColor: 'rgba(37,99,235,0.82)', borderRadius: 6 },
+        { label: 'Supertrend (10,4)', data: v104, backgroundColor: 'rgba(124,58,237,0.82)', borderRadius: 6 }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#334155' } } },
+      scales: {
+        x: { ticks: { color: '#0f172a', font: { weight: '600' } }, grid: { display: false } },
+        y: { ticks: { color: '#475569' }, grid: { color: '#e2e8f0' } }
+      }
+    }
+  });
+}
+
+function populateSelect() {
+  const sel = document.getElementById('comboSelect');
+  sel.innerHTML = BT.results.map(r => `<option value="${r.id}">${r.asset_label} · ${r.params} · ${r.timeframe} · ${r.mode_label} (${fmtPct(r.net_return_pct)})</option>`).join('');
+}
+
+function sortMatrix(key) {
+  if (sortKey === key) sortAsc = !sortAsc; else { sortKey = key; sortAsc = false; }
+  renderMatrix();
+}
+
+function renderMatrix() {
+  const fa = document.getElementById('fAsset').value;
+  const fp = document.getElementById('fParams').value;
+  const ft = document.getElementById('fTf').value;
+  const fm = document.getElementById('fMode').value;
+  const rows = BT.results.filter(r =>
+    (fa === 'all' || r.asset_id === fa) &&
+    (fp === 'all' || r.params === fp) &&
+    (ft === 'all' || r.timeframe === ft) &&
+    (fm === 'all' || r.mode === fm)
+  ).sort((a, b) => sortAsc ? a[sortKey] - b[sortKey] : b[sortKey] - a[sortKey]);
+
+  document.getElementById('matrixCount').textContent = `${rows.length} combinations shown`;
+  document.getElementById('matrixBody').innerHTML = rows.map(r => `
+    <tr style="cursor:pointer" onclick="selectCombo('${r.id}', true)">
+      <td><strong>${r.asset_label}</strong></td>
+      <td><span class="pill tag">${r.params}</span></td>
+      <td class="mono">${r.timeframe}</td>
+      <td class="tiny" style="color:#334155">${r.mode_label}</td>
+      <td><span class="pill ${r.current_signal === 'BULLISH' ? 'bull' : 'bear'}">${r.current_signal === 'BULLISH' ? 'BULL' : 'BEAR'}</span></td>
+      <td class="num ${r.net_return_pct >= 0 ? 'pos' : 'neg'}"><strong>${fmtPct(r.net_return_pct)}</strong></td>
+      <td class="num ${r.bh_return_pct >= 0 ? 'pos' : 'neg'}">${fmtPct(r.bh_return_pct)}</td>
+      <td class="num ${r.alpha_vs_bh_pct >= 0 ? 'pos' : 'neg'}">${fmtPct(r.alpha_vs_bh_pct)}</td>
+      <td class="num ${r.cagr_pct >= 0 ? 'pos' : 'neg'}">${fmtPct(r.cagr_pct)}</td>
+      <td class="num neg">${r.max_dd_pct.toFixed(1)}%</td>
+      <td class="num">${r.win_rate_pct.toFixed(1)}%</td>
+      <td class="num"><strong>${r.profit_factor.toFixed(2)}</strong></td>
+      <td class="num">${r.sharpe.toFixed(2)}</td>
+      <td class="num">${r.total_trades}</td>
+    </tr>`).join('');
+}
+
+function selectCombo(id, scrollToPanel) {
+  const r = BT.results.find(x => x.id === id);
+  if (!r) return;
+  document.getElementById('comboSelect').value = id;
+  document.getElementById('ddTitle').textContent = `${r.asset_label} · ${r.params} · ${r.timeframe} · ${r.mode_label}`;
+  document.getElementById('ddSub').textContent = `${r.start_date} → ${r.end_date} (${r.years} yrs, ${r.bars} bars) · Round-trip fee ${r.fee_rt_pct}% · Current Signal: ${r.current_signal}`;
+
+  document.getElementById('ddKpis').innerHTML = `
+    <div class="kpi"><div class="lbl">Net Return (vs Gross)</div><div class="val ${r.net_return_pct>=0?'pos':'neg'}">${fmtPct(r.net_return_pct)}</div><div class="sub">Gross: ${fmtPct(r.gross_return_pct)} · End: ${fmtUsd(r.final_equity)}</div></div>
+    <div class="kpi"><div class="lbl">Buy &amp; Hold / Alpha</div><div class="val">${fmtPct(r.bh_return_pct)}</div><div class="sub ${r.alpha_vs_bh_pct>=0?'pos':'neg'}">Alpha: ${fmtPct(r.alpha_vs_bh_pct)}</div></div>
+    <div class="kpi"><div class="lbl">CAGR / Max DD</div><div class="val ${r.cagr_pct>=0?'pos':'neg'}">${fmtPct(r.cagr_pct)}</div><div class="sub neg">Max DD: ${r.max_dd_pct.toFixed(1)}% · Calmar: ${r.calmar.toFixed(2)}</div></div>
+    <div class="kpi"><div class="lbl">Sharpe / Sortino</div><div class="val" style="color:#1d4ed8">${r.sharpe.toFixed(2)} / ${r.sortino.toFixed(2)}</div><div class="sub">Expectancy: ${fmtPct(r.expectancy_pct)}/trade</div></div>
+    <div class="kpi"><div class="lbl">Win Rate / Profit Factor</div><div class="val">${r.win_rate_pct.toFixed(1)}%</div><div class="sub">PF: <strong>${r.profit_factor.toFixed(2)}</strong> · Avg W/L: ${fmtPct(r.avg_win_pct)} / ${fmtPct(r.avg_loss_pct)}</div></div>
+    <div class="kpi"><div class="lbl">Trades / Hold</div><div class="val">${r.total_trades}</div><div class="sub">${r.long_trades}L / ${r.short_trades}S · Avg ${r.avg_hold_days}d · MaxLossRun: ${r.max_losing_streak}</div></div>
+  `;
+
+  // Equity curve
+  destroyChart('eq');
+  charts.eq = new Chart(document.getElementById('eqChart'), {
+    type: 'line',
+    data: {
+      labels: r.equity_curve.map(p => p.date),
+      datasets: [
+        { label: 'Strategy ($)', data: r.equity_curve.map(p => p.eq), borderColor: '#2563eb', backgroundColor: 'rgba(37,99,235,0.08)', fill: true, pointRadius: 0, borderWidth: 2 },
+        { label: 'Buy & Hold ($)', data: r.equity_curve.map(p => p.bh), borderColor: '#64748b', borderDash: [4, 3], pointRadius: 0, borderWidth: 1.5 }
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#334155' } } }, scales: { x: { ticks: { maxTicksLimit: 8, color: '#64748b' }, grid: { display: false } }, y: { ticks: { color: '#475569', callback: v => '$' + v.toLocaleString() }, grid: { color: '#e2e8f0' } } } }
+  });
+
+  // Drawdown curve
+  destroyChart('dd');
+  charts.dd = new Chart(document.getElementById('ddChart'), {
+    type: 'line',
+    data: {
+      labels: r.equity_curve.map(p => p.date),
+      datasets: [{ label: 'Drawdown (%)', data: r.equity_curve.map(p => p.dd), borderColor: '#dc2626', backgroundColor: 'rgba(220,38,38,0.12)', fill: true, pointRadius: 0, borderWidth: 1.6 }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { maxTicksLimit: 8, color: '#64748b' }, grid: { display: false } }, y: { ticks: { color: '#b91c1c', callback: v => v + '%' }, grid: { color: '#e2e8f0' } } } }
+  });
+
+  // Overlay chart (Daily close + Supertrend line green/red)
+  const ov = ((BT.overlays[r.asset_id] || {})[r.params]) || [];
+  destroyChart('ov');
+  charts.ov = new Chart(document.getElementById('overlayChart'), {
+    type: 'line',
+    data: {
+      labels: ov.map(x => x.date),
+      datasets: [
+        { label: `${r.asset_label} Close`, data: ov.map(x => x.close), borderColor: '#0f172a', pointRadius: 0, borderWidth: 1.6 },
+        { label: `${r.params} Bull`, data: ov.map(x => x.dir === 1 ? x.st : null), borderColor: '#16a34a', pointRadius: 0, borderWidth: 2, spanGaps: false },
+        { label: `${r.params} Bear`, data: ov.map(x => x.dir === -1 ? x.st : null), borderColor: '#dc2626', pointRadius: 0, borderWidth: 2, spanGaps: false },
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#334155' } } }, scales: { x: { ticks: { maxTicksLimit: 8, color: '#64748b' }, grid: { display: false } }, y: { ticks: { color: '#475569' }, grid: { color: '#e2e8f0' } } } }
+  });
+
+  // Yearly bar chart
+  destroyChart('yr');
+  charts.yr = new Chart(document.getElementById('yearlyChart'), {
+    type: 'bar',
+    data: {
+      labels: r.yearly.map(y => y.year),
+      datasets: [{ label: 'Return (%)', data: r.yearly.map(y => y.return_pct), backgroundColor: r.yearly.map(y => y.return_pct >= 0 ? 'rgba(22,163,74,0.82)' : 'rgba(220,38,38,0.78)'), borderRadius: 6 }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#334155' }, grid: { display: false } }, y: { ticks: { color: '#475569', callback: v => v + '%' }, grid: { color: '#e2e8f0' } } } }
+  });
+
+  // Monthly Heatmap
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const hm = r.monthly_heatmap || {};
+  const years = [...new Set(Object.keys(hm).map(k => k.slice(0,4)))].sort();
+  let hHtml = '<thead><tr><th>Year</th>' + months.map(m => `<th class="num">${m}</th>`).join('') + '</tr></thead><tbody>';
+  years.forEach(yr => {
+    hHtml += `<tr><td><strong>${yr}</strong></td>`;
+    for (let m = 1; m <= 12; m++) {
+      const k = `${yr}-${String(m).padStart(2,'0')}`;
+      const v = hm[k];
+      if (v === undefined) { hHtml += '<td class="num muted">—</td>'; continue; }
+      const bg = v > 10 ? '#bbf7d0' : (v > 0 ? '#dcfce7' : (v < -10 ? '#fecaca' : (v < 0 ? '#fee2e2' : '#f1f5f9')));
+      const col = v >= 0 ? '#166534' : '#991b1b';
+      hHtml += `<td class="num mono" style="background:${bg};color:${col};font-size:11px">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</td>`;
+    }
+    hHtml += '</tr>';
+  });
+  hHtml += '</tbody>';
+  document.getElementById('monthlyHeatmap').innerHTML = hHtml;
+
+  // Trade log
+  document.getElementById('tradeLogBody').innerHTML = (r.trades || []).slice().reverse().map(t => `
+    <tr>
+      <td><span class="pill ${t.side === 'LONG' ? 'bull' : 'bear'}">${t.side}</span></td>
+      <td class="mono">${t.entry_date}</td>
+      <td class="mono">${t.exit_date}</td>
+      <td class="num mono">${fmtPrice(t.entry_price)}</td>
+      <td class="num mono">${fmtPrice(t.exit_price)}</td>
+      <td class="num mono ${t.gross_pct>=0?'pos':'neg'}">${fmtPct(t.gross_pct)}</td>
+      <td class="num mono ${t.net_pct>=0?'pos':'neg'}"><strong>${fmtPct(t.net_pct)}</strong></td>
+      <td class="num mono ${t.pnl_usd>=0?'pos':'neg'}">${t.pnl_usd>=0?'+':''}${fmtUsd(t.pnl_usd)}</td>
+      <td class="num">${t.hold_days}</td>
+      <td class="tiny">${t.reason}</td>
+      <td class="num mono">${fmtUsd(t.equity_after)}</td>
+    </tr>`).join('');
+
+  if (scrollToPanel) document.getElementById('deepDiveCard').scrollIntoView({ behavior: 'smooth' });
+}
+
+loadBacktest();
+</script>
+{% endblock %}

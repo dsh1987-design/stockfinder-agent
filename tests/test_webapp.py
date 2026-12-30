@@ -80,6 +80,27 @@ class TestWebApp(unittest.TestCase):
         self.assertEqual(css_resp.status_code, 200)
         self.assertIn("#f4f7fb", css_resp.text)
 
+    def test_supertrend_backtest_routes(self) -> None:
+        page = self.client.get("/supertrend-backtest")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Supertrend(10,3)", page.text)
+        self.assertIn("Supertrend(10,4)", page.text)
+
+        api = self.client.get("/api/supertrend")
+        self.assertEqual(api.status_code, 200)
+        data = api.json()
+        self.assertEqual(len(data["assets"]), 4)
+        self.assertEqual(len(data["results"]), 96)
+        labels = {a["label"] for a in data["assets"]}
+        self.assertEqual(labels, {"BTC/USD", "ETH/USD", "Natgas/USD", "XAU/USD"})
+        params = {r["params"] for r in data["results"]}
+        self.assertEqual(params, {"ST(10,3)", "ST(10,4)"})
+
+        csv_resp = self.client.get("/api/supertrend/export.csv")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("Profit_Factor", csv_resp.text)
+        self.assertIn("BTC/USD", csv_resp.text)
+
     def test_run_demo_scan_endpoint(self) -> None:
         resp = self.client.post(
             "/api/scan",

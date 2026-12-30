@@ -47,6 +47,7 @@ Powered by Antigravity skills (`.agents/skills/`), Chartink query clauses, a cen
 | [`breakout-scanner`](.agents/skills/breakout-scanner/SKILL.md) | ST & LT Balanced Breakout scanner across `1M`/`1W`/`1D` + Chartink + Target/SL |
 | [`value-buy-scanner`](.agents/skills/value-buy-scanner/SKILL.md) | ST & LT Value Buy scanner (RSI 60/40 MTF logic + optional fundamentals) + Target/SL |
 | [`cup-breakout-scanner`](.agents/skills/cup-breakout-scanner/SKILL.md) | Multi-year Cup Breakout scanner (min 1 year; reports exact years since prior high) |
+| [`supertrend-backtest`](.agents/skills/supertrend-backtest/SKILL.md) | 5Y multi-asset Supertrend(10,3) & (10,4) backtester for BTC, ETH, Natgas, XAU |
 | [`seasonality-news`](.agents/skills/seasonality-news/SKILL.md) | 10-year same-month seasonality analysis + stock news & catalyst scoring |
 | [`stockfinder-orchestrator`](.agents/skills/stockfinder-orchestrator/SKILL.md) | End-to-end master workflow producing the 5-section Markdown & HTML reports |
 
@@ -87,7 +88,8 @@ Open `http://localhost:8080` for all 7 pages:
 - `/value-buy` — Short-Term & Long-Term Value Buy scanners (MTF RSI 60/40, optional fundamentals, CSV export)
 - `/cup-breakouts` — Multi-Year Cup Breakout scanner (`≥ 1 year`, breakout years bar chart, depth vs score scatter)
 - `/insights` — Strategy comparison, 10Y seasonality scatter, Cash/F&O/Ban donut, MTF alignment & tier charts
-- `/stock/<SYMBOL>` — Interactive Candlestick + EMA 20/50/200 + Bollinger Bands + Entry/SL/T1–T3 + Volume + RSI(14) chart, MTF comparison table, and 10Y seasonality bar chart
+- `/supertrend-backtest` — 5-year **Supertrend(10,3) & (10,4)** backtest across `BTC/USD`, `ETH/USD`, `Natgas/USD`, `XAU/USD` (all 96 combos, equity/drawdown/overlay charts, monthly heatmap, trade log, CSV export)
+- `/stock/<SYMBOL>` — Interactive Candlestick + EMA 20/50/200 + Bollinger Bands + Entry/SL/T1–T3 + Volume + RSI(14) chart, Live TradingView tab, MTF comparison table, and 10Y seasonality bar chart
 - `/chartink` — One-click copyable Chartink pre-filter clauses & active `scanner_config.json` rubric
 
 The repository includes a production [`Dockerfile`](Dockerfile) ready for Google Cloud Run deployment.

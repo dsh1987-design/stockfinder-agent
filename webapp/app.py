@@ -186,6 +186,69 @@ def page_chartink(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "chartink.html", ctx)
 
 
+def _load_supertrend_data(force_run: bool = False) -> dict[str, Any]:
+    bt_path = ROOT / "reports" / "supertrend_backtest.json"
+    if force_run or not bt_path.exists():
+        import sys
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from backtest_supertrend import run_all_backtests
+
+        return run_all_backtests(save_path=bt_path)
+    return json.loads(bt_path.read_text(encoding="utf-8"))
+
+
+@app.get("/supertrend-backtest", response_class=HTMLResponse)
+def page_supertrend_backtest(request: Request) -> HTMLResponse:
+    ctx = _base_ctx(request, "supertrend_backtest")
+    ctx["bt_meta"] = _load_supertrend_data().get("meta", {})
+    return templates.TemplateResponse(request, "supertrend_backtest.html", ctx)
+
+
+@app.get("/api/supertrend")
+def api_supertrend() -> JSONResponse:
+    return JSONResponse(_load_supertrend_data())
+
+
+@app.post("/api/supertrend/run")
+def api_supertrend_run() -> JSONResponse:
+    try:
+        data = _load_supertrend_data(force_run=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "meta": data["meta"]})
+
+
+@app.get("/api/supertrend/export.csv", response_class=PlainTextResponse)
+def api_supertrend_csv() -> PlainTextResponse:
+    data = _load_supertrend_data()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "Asset", "Ticker", "Params", "Timeframe", "Mode", "Signal_Now",
+        "Start", "End", "Years", "Bars", "Gross_Ret_Pct", "Net_Ret_Pct",
+        "BuyHold_Pct", "Alpha_Pct", "CAGR_Pct", "Max_DD_Pct", "Sharpe",
+        "Sortino", "Calmar", "Win_Rate_Pct", "Profit_Factor", "Expectancy_Pct",
+        "Trades", "Longs", "Shorts", "Avg_Hold_Days", "Max_Losing_Streak", "Final_Equity_USD",
+    ])
+    for r in data.get("results", []):
+        writer.writerow([
+            r["asset_label"], r["ticker"], r["params"], r["timeframe"], r["mode_label"],
+            r["current_signal"], r["start_date"], r["end_date"], r["years"], r["bars"],
+            r["gross_return_pct"], r["net_return_pct"], r["bh_return_pct"], r["alpha_vs_bh_pct"],
+            r["cagr_pct"], r["max_dd_pct"], r["sharpe"], r["sortino"], r["calmar"],
+            r["win_rate_pct"], r["profit_factor"], r["expectancy_pct"], r["total_trades"],
+            r["long_trades"], r["short_trades"], r["avg_hold_days"], r["max_losing_streak"],
+            r["final_equity"],
+        ])
+    return PlainTextResponse(
+        buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="supertrend_backtest_all_combos.csv"'},
+    )
+
+
 # ---------- JSON & Export APIs ----------
 
 
